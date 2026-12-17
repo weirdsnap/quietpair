@@ -26,9 +26,12 @@ export function setConfig(values: Record<string, unknown>): void {
   state.config = { ...values };
 }
 
-/** 注入当前活动编辑器（gate.ts 测试用） */
+/** 注入当前活动编辑器（gate.ts 测试用）；已注册的切换监听会被同步触发，贴近真机 */
 export function setActiveEditor(editor: unknown): void {
   state.activeEditor = editor;
+  for (const l of activeEditorListeners) {
+    l(editor);
+  }
 }
 
 export const workspace = {
@@ -51,9 +54,15 @@ export const workspace = {
   },
 };
 
+const activeEditorListeners: Array<(e: unknown) => void> = [];
+
 export const window = {
   get activeTextEditor() {
     return state.activeEditor;
+  },
+  onDidChangeActiveTextEditor(listener: (e: unknown) => void) {
+    activeEditorListeners.push(listener);
+    return { dispose() {} };
   },
   // Logger 用：Output 通道的最小桩（静默丢弃）
   createOutputChannel() {

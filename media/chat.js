@@ -639,11 +639,13 @@
   function onSuggestionStart(id, file, label) {
     const entry = buildSuggestionCard(label || '💡 Analyzing ' + file + '…');
     entry.div.classList.add('thinking');
-    suggestions.start(id, entry);
+    suggestions.start(id, file, entry);
+    // 非活动文件的卡：上屏即隐藏，别让消息流跳
+    entry.div.classList.toggle('file-hidden', !suggestions.isVisible(file));
   }
 
   function onSuggestionEnd(id, file, content) {
-    const r = suggestions.end(id, file, !!content);
+    const r = suggestions.end(id, !!content);
     if (!r.entry) {
       return;
     }
@@ -656,9 +658,20 @@
     if (r.replaced) {
       r.replaced.div.remove();
     }
+    r.entry.div.classList.toggle('file-hidden', !r.visible);
     r.entry.headerLabel.textContent = '💡 Suggestions for ' + file;
     renderRich(r.entry.body, content);
-    scrollToBottom();
+    if (r.visible) {
+      scrollToBottom();
+    }
+  }
+
+  // 切文件 → 切分析卡可见性（activeFile 为 undefined 时登记表不动现状，返回空清单）
+  function onActiveFile(file) {
+    const changes = suggestions.setActiveFile(file);
+    for (const c of changes) {
+      c.entry.div.classList.toggle('file-hidden', !c.visible);
+    }
   }
 
   // 建议详情卡（帮助阶梯的展示层）：detail 直接给，reflect 随行；
@@ -992,6 +1005,9 @@
       case 'suggestionEnd':
         onSuggestionEnd(msg.id, msg.file, msg.content);
         endAssistant();
+        break;
+      case 'activeFile':
+        onActiveFile(msg.file);
         break;
       case 'note': {
         finishToolGroup();

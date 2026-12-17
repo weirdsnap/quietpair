@@ -89,6 +89,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.compacting ? new Promise<void>((resolve) => this.compactWaiters.push(resolve)) : Promise.resolve(),
       onError: (err) => this.logger.error(`send queue consume failed: ${err instanceof Error ? err.message : String(err)}`),
     });
+    // 面板只显示当前活动文件的分析卡（编辑器侧已有波浪线/CodeLens，聊天窗口不为所有文件占地）。
+    // 路径格式必须与 Companion 一致（asRelativePath），否则前端比对不上、卡永远不显示
+    context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor((editor) => this.postActiveFile(editor))
+    );
+  }
+
+  private postActiveFile(editor: vscode.TextEditor | undefined): void {
+    // 切到非文件编辑器（设置页/输出面板等）→ undefined，前端保持现状不动
+    const file =
+      editor && editor.document.uri.scheme === 'file' ? vscode.workspace.asRelativePath(editor.document.uri) : undefined;
+    this.post({ type: 'activeFile', file });
   }
 
   // 工具栏小计数：本次会话 + 累计（按来源细分放 tooltip）
@@ -687,6 +699,8 @@ ${serialized}`,
         this.postUsage();
         await this.sendSettings();
         this.replayHistory();
+        // webview 重载后前端登记表是空的 activeFile，补发一次，否则重载后新卡可能错显/错隐
+        this.postActiveFile(vscode.window.activeTextEditor);
         break;
       case 'openLogs':
         await vscode.commands.executeCommand('vs-agent.openLogs');

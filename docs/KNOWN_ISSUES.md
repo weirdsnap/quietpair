@@ -78,6 +78,11 @@
 - **修复**：新增 `media/analysisCards.js` 纯逻辑登记表——同文件只留最新一轮分析卡，新一轮完成时顶掉旧卡；失败/无产出轮次只移除自己、不误删上一张好卡。
 - **门禁**：`tests/unit/analysisCards.test.ts` 4 条（同文件顶卡 / 跨文件互不干扰 / 失败轮不误删 / 幽灵 id 安全忽略）。
 
+### 2026-12-17　面板只显示当前活动文件的分析卡（切文件切可见性，B 方案）
+- **背景**：日志实证——65 条建议仅 1 次被查看（viewed），多文件的卡全堆在聊天窗口没人看；编辑器侧已有波浪线/CodeLens，聊天窗口不必为所有文件同时占地。
+- **实现**：登记表新增 activeFile 跟踪——非活动文件的卡上屏即隐藏（`.file-hidden`），切文件时按登记表返回的全量清单切可见性（进行中的卡同样参与）；切到非文件编辑器（undefined）保持现状；webview 重载后由 'ready' 补发当前活动文件。chatView 注册 `onDidChangeActiveTextEditor`，路径格式与 Companion 一致（`asRelativePath`），否则前端比对不上。
+- **门禁**：analysisCards.test.ts 增至 8 条（新增可见性 4 条：未设置全可见 / 非活动文件不上屏 / 切换覆盖进行中卡 / undefined 不动现状）；vscode 桩补 `onDidChangeActiveTextEditor`（`setActiveEditor` 同步触发监听，贴近真机）。
+
 ### 2026-12-17　解析失败的生 JSON 糊到卡片（用户实测「符号错乱」+ 日志 5 次 rawFallback）
 - **原问题**：模型输出无法解析成建议 JSON 时，原始输出整张渲染成建议卡（半截 JSON/乱码）。且 transcript 只记 `rawFallback: true` 不记内容，无法复盘失败原因。
 - **修复**：extension.ts rawFallback 分支——原文（截 3000 字符）落 transcript（新增 phase: 'raw' 事件），卡片换成诚实的 muted 提示（「输出无法解析，原文在 transcript」）。

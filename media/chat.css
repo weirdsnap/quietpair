@@ -847,6 +847,11 @@ body {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+/* 非活动文件的分析卡：编辑器侧已有波浪线/CodeLens，聊天窗口只留当前文件的 */
+.msg.suggestion.file-hidden {
+  display: none;
+}
+
 @keyframes pulse {
   0%,
   100% {
