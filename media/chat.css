@@ -884,6 +884,19 @@ body {
   border-color: var(--vscode-focusBorder, transparent);
 }
 
+/* Feedback 就地展开的文字输入：只占反馈行，不动主输入框 */
+.feedback-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+  border-radius: 10px;
+  background: var(--vscode-input-background, transparent);
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  outline: none;
+}
+
 @keyframes pulse {
   0%,
   100% {

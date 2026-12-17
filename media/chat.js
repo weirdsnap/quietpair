@@ -616,14 +616,14 @@
 
   const suggestions = new AnalysisCards.AnalysisCardRegistry(); // 同文件只留最新一轮分析卡（防堆叠）
 
-  // ---- 主动反馈：Good / Bad 一键打分（再点取消，可改判），Feedback 把这条带进输入框写原因 ----
-  // 打分是纯埋点（前端本地态，不持久化）；Feedback 复用引用 chip——正文随下一条聊天消息进 transcript
+  // ---- 主动反馈：Good / Bad 一键打分（再点取消，可改判），Feedback 就地展开小输入框 ----
+  // 打分与文字反馈都是纯数据收集：落 transcript 的 metric 事件，不进聊天、不发给模型
   function buildFeedbackRow(target) {
     const row = document.createElement('div');
     row.className = 'feedback-row';
     let current = null;
-    function send(rating) {
-      vscode.postMessage({ type: 'feedback', rating: rating, target: target });
+    function send(rating, note) {
+      vscode.postMessage({ type: 'feedback', rating: rating, target: target, note: note });
     }
     function rateBtn(rating, text, title) {
       const b = document.createElement('button');
@@ -649,10 +649,27 @@
     const note = document.createElement('button');
     note.className = 'feedback-btn';
     note.textContent = 'Feedback';
-    note.title = 'Write feedback about this (quotes it into the input box)';
+    note.title = 'Write a short note (stored in local logs, not sent to the AI)';
     note.addEventListener('click', function () {
-      send('note');
-      setQuote('Feedback: ' + (target.file || target.excerpt.slice(0, 40)), target.excerpt);
+      if (row.querySelector('.feedback-input')) {
+        return; // 已展开，别叠第二个
+      }
+      const input = document.createElement('input');
+      input.className = 'feedback-input';
+      input.placeholder = 'What was wrong or missing? (not sent to the AI)';
+      input.maxLength = 500;
+      row.appendChild(input);
+      input.focus();
+      input.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && input.value.trim()) {
+          send('note', input.value.trim());
+          input.remove();
+          note.textContent = 'Thanks';
+          note.disabled = true;
+        } else if (ev.key === 'Escape') {
+          input.remove();
+        }
+      });
     });
     row.appendChild(note);
     return row;

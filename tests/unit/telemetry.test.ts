@@ -94,12 +94,12 @@ describe('Telemetry：事件 schema', () => {
     t.feedback('up', { kind: 'suggestion', file: 'a.ts', excerpt: '标题' });
     t.feedback('down', { kind: 'chat', excerpt: '回答开头一小段' });
     t.feedback('cancel', { kind: 'chat', excerpt: '回答开头一小段' });
-    t.feedback('note', { kind: 'suggestion', file: 'a.ts' });
+    t.feedback('note', { kind: 'suggestion', file: 'a.ts' }, '这条建议不对，因为……');
     expect(events).toHaveLength(4);
     expect(events[0]).toMatchObject({ name: 'feedback', rating: 'up', targetKind: 'suggestion', file: 'a.ts' });
     expect(events[1]).toMatchObject({ name: 'feedback', rating: 'down', targetKind: 'chat' });
     expect(events[2].rating).toBe('cancel');
-    expect(events[3].rating).toBe('note');
+    expect(events[3]).toMatchObject({ rating: 'note', note: '这条建议不对，因为……' });
     for (const e of events) {
       expect(e.kind).toBe('metric');
       expect(typeof e.summary).toBe('string');

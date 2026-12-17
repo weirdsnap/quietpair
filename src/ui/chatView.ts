@@ -593,6 +593,7 @@ ${serialized}`,
     name?: string;
     rating?: string;
     target?: { kind?: string; file?: string; excerpt?: string };
+    note?: string;
   }): Promise<void> {
     switch (msg.type) {
       case 'send':
@@ -689,16 +690,21 @@ ${serialized}`,
           this.onUiEvent?.(msg.name, msg);
         }
         break;
-      // 主动反馈三按钮（Good/Bad/Feedback）：只收白名单 rating，target 截断防面板塞进超长文本
+      // 主动反馈三按钮（Good/Bad/Feedback）：只收白名单 rating；note 是文字反馈正文，
+      // 纯数据收集落 transcript，不进聊天、不发给模型
       case 'feedback': {
         const rating = msg.rating ?? '';
         const t = msg.target ?? {};
         if (rating === 'up' || rating === 'down' || rating === 'cancel' || rating === 'note') {
-          this.telemetry?.feedback(rating, {
-            kind: t.kind === 'suggestion' ? 'suggestion' : 'chat',
-            file: typeof t.file === 'string' ? t.file : undefined,
-            excerpt: typeof t.excerpt === 'string' ? t.excerpt.slice(0, 120) : undefined,
-          });
+          this.telemetry?.feedback(
+            rating,
+            {
+              kind: t.kind === 'suggestion' ? 'suggestion' : 'chat',
+              file: typeof t.file === 'string' ? t.file : undefined,
+              excerpt: typeof t.excerpt === 'string' ? t.excerpt.slice(0, 120) : undefined,
+            },
+            typeof msg.note === 'string' ? msg.note.slice(0, 500) : undefined,
+          );
         }
         break;
       }

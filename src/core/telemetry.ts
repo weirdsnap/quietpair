@@ -21,8 +21,8 @@
  *   mode_switched         学习模式切换（解释后续行为的语境）
  *   memory_command_detected  检出疑似主动记忆指令（轻卡展示，未落盘）
  *   memory_command_saved     用户点「Remember it」确认落盘（检测准确率数据对）
- *   feedback                 主动反馈三按钮：up/down（再点取消=cancel）/note（💬 写反馈的意图，
- *                            正文作为下一条聊天消息进 transcript，这里只记意图不记正文）
+ *   feedback                 主动反馈三按钮：up/down（再点取消=cancel）打分；
+ *                            note = 文字反馈（正文随事件落 transcript，不进聊天、不发给模型）
  *
  * 存活率（30s/120s/… 档）不主动追踪：由 suggestion_shown / stale / adopted 的时间戳离线算。
  */
@@ -136,15 +136,16 @@ export class Telemetry {
 
   /**
    * 主动反馈（建议卡和聊天回答右下角的 Good/Bad/Feedback 三按钮）。
-   * rating: up/down 打分；cancel 再点取消；note 点了 Feedback（正文随下一条聊天消息进 transcript，这里只记意图）。
+   * rating: up/down 打分；cancel 再点取消；note 文字反馈——正文是数据收集（离线分析「为什么不好」），
+   * 随事件落 transcript，不进聊天、不发给模型。
    * target 只放分析用得着的字段：建议卡给 file+标题节选，聊天回答给开头节选——不放全文（全文在 companion end / chat 事件里）。
    */
-  feedback(rating: 'up' | 'down' | 'cancel' | 'note', target: { kind: 'suggestion' | 'chat'; file?: string; excerpt?: string }): void {
+  feedback(rating: 'up' | 'down' | 'cancel' | 'note', target: { kind: 'suggestion' | 'chat'; file?: string; excerpt?: string }, note?: string): void {
     const label = target.file || (target.excerpt ?? '').slice(0, 40) || '?';
     this.emit(
       'feedback',
-      { rating, targetKind: target.kind, file: target.file, excerpt: target.excerpt },
-      `metric: feedback ${rating} [${target.kind}] ${label}`,
+      { rating, targetKind: target.kind, file: target.file, excerpt: target.excerpt, note },
+      `metric: feedback ${rating} [${target.kind}] ${label}${note ? ` — ${note.slice(0, 40)}` : ''}`,
     );
   }
 }
