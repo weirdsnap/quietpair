@@ -26,6 +26,16 @@
 
 ---
 
+## ⚪ P3-3　守望会分析工作区外的文件（2026-12-17 日志发现）
+
+**场景**：编辑器切到不属于当前工作区的文件（日志实证：用户在 vs_agent 工作区里打开了博客仓库的 `posts/cpp/ch06/01.md`），守望照样触发分析，transcript 里 file 字段落成绝对路径。
+
+**影响**：分析本身是只读的，无害；但①花了不该花的 token，②绝对路径让「每文件最新卡」等按 relPath 键控的逻辑键不一致，③跨工作区的上下文对模型是干扰。
+
+**预计方案**：分析入口加一道「在工作区内」检查（`vscode.workspace.asRelativePath` 结果为绝对路径 = 不在工作区，跳过或降级为仅当用户手动 Analyze 时才跑）。等下次动 companion 调度时一并处理。
+
+---
+
 ## 体检中确认健康的部分（2026-11-22）
 
 - 前后端消息协议双向完全对齐（chat.js 发出 21 种 / 接收 24 种，contract test 强制）
@@ -62,3 +72,13 @@
 - **修复**：锚搜索的唯一命中位置随身带出（ConfirmResult.untouched 带 anchorSpanStarts）；纯判定函数 `unambiguousAnchorLine`（唯一命中且行号变了才迁移，多义/无行号不动）；extension untouched 分支调 `annotations.relocate` 回写行号并刷新。reviewed 分支无需处理（新分析整体刷新标注）。
 - **门禁**：`tests/unit/anchor.test.ts` 5 条迁移判定用例。
 - **已知余项**：SharedContext 里建议条目的行号同样会旧，影响 markViewed 匹配——随二期「身份键换锚」一并根治（见 design/suggestion-identity.md）。
+
+### 2026-12-17　面板分析卡堆叠（用户实测反馈 + 日志实证）
+- **原问题**：每轮守望分析生成一张新摘要卡且永不移除，单文件 16 轮分析 = 面板 16 张卡（session-2026-12-15 日志）。
+- **修复**：新增 `media/analysisCards.js` 纯逻辑登记表——同文件只留最新一轮分析卡，新一轮完成时顶掉旧卡；失败/无产出轮次只移除自己、不误删上一张好卡。
+- **门禁**：`tests/unit/analysisCards.test.ts` 4 条（同文件顶卡 / 跨文件互不干扰 / 失败轮不误删 / 幽灵 id 安全忽略）。
+
+### 2026-12-17　解析失败的生 JSON 糊到卡片（用户实测「符号错乱」+ 日志 5 次 rawFallback）
+- **原问题**：模型输出无法解析成建议 JSON 时，原始输出整张渲染成建议卡（半截 JSON/乱码）。且 transcript 只记 `rawFallback: true` 不记内容，无法复盘失败原因。
+- **修复**：extension.ts rawFallback 分支——原文（截 3000 字符）落 transcript（新增 phase: 'raw' 事件），卡片换成诚实的 muted 提示（「输出无法解析，原文在 transcript」）。
+- **门禁**：registry 侧同 4 条；rawText 落盘由 Activity 视图可见验证（DOM 层无测试框架，属已知覆盖空白）。

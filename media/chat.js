@@ -607,7 +607,7 @@
     vscode.postMessage({ type: 'toggleLearning' });
   });
 
-  const suggestions = new Map();
+  const suggestions = new AnalysisCards.AnalysisCardRegistry(); // 同文件只留最新一轮分析卡（防堆叠）
 
   function buildSuggestionCard(headerText) {
     removeEmptyHint();
@@ -639,22 +639,25 @@
   function onSuggestionStart(id, file, label) {
     const entry = buildSuggestionCard(label || '💡 Analyzing ' + file + '…');
     entry.div.classList.add('thinking');
-    suggestions.set(id, entry);
+    suggestions.start(id, entry);
   }
 
   function onSuggestionEnd(id, file, content) {
-    const entry = suggestions.get(id);
-    suggestions.delete(id);
-    if (!entry) {
+    const r = suggestions.end(id, file, !!content);
+    if (!r.entry) {
       return;
     }
-    entry.div.classList.remove('thinking');
-    if (!content) {
-      entry.div.remove();
+    r.entry.div.classList.remove('thinking');
+    if (r.drop) {
+      r.entry.div.remove();
       return;
     }
-    entry.headerLabel.textContent = '💡 Suggestions for ' + file;
-    renderRich(entry.body, content);
+    // 同文件的上一轮分析卡移除，只留最新——分析是「当前状态」的陈述，旧轮次是噪音
+    if (r.replaced) {
+      r.replaced.div.remove();
+    }
+    r.entry.headerLabel.textContent = '💡 Suggestions for ' + file;
+    renderRich(r.entry.body, content);
     scrollToBottom();
   }
 

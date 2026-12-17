@@ -105,7 +105,20 @@ export function activate(context: vscode.ExtensionContext) {
         chatProvider.suggestionEnd(id, file, formatSummary(suggestions));
         notifyInterrupts(uri, suggestions);
       } else if (rawText) {
-        chatProvider.suggestionEnd(id, file, rawText);
+        // 解析失败的原始输出：落 transcript 供排查（此前只记 flag 不记内容，无法复盘），
+        // 不上卡——半截 JSON/乱码糊到面板上是纯噪音
+        logger.event('companion', {
+          phase: 'raw',
+          turnId: id,
+          file,
+          rawText: rawText.slice(0, 3000),
+          summary: `companion raw fallback: ${file} → unparseable output logged (${rawText.length} chars)`,
+        });
+        chatProvider.suggestionEnd(
+          id,
+          file,
+          '⚠️ The analysis came back in a format I could not parse — no suggestions this round. The raw response is in the transcript (Activity → Logs…).'
+        );
       } else {
         chatProvider.suggestionEnd(id, file, null);
       }

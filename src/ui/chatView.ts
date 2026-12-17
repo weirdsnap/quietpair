@@ -851,6 +851,7 @@ ${serialized}`,
   private getHtml(webview: vscode.Webview): string {
     const nonce = String(Date.now()) + Math.random().toString(36).slice(2);
     const mdrenderUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'mdrender.js'));
+    const analysisCardsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'analysisCards.js'));
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.js'));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.css'));
 
@@ -976,6 +977,7 @@ ${serialized}`,
     </div>
   </div>
   <script nonce="${nonce}" src="${mdrenderUri}"></script>
+  <script nonce="${nonce}" src="${analysisCardsUri}"></script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
