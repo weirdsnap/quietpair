@@ -87,4 +87,28 @@ describe('Telemetry：事件 schema', () => {
     expect(events[0]).toMatchObject({ name: 'mode_switched', learningMode: true, via: 'quick-toggle' });
     expect(events[1]).toMatchObject({ name: 'mode_switched', learningMode: false, via: 'settings' });
   });
+
+  it('feedback：评分与目标分型（建议带 file，聊天带 excerpt），cancel/note 也是独立事件', () => {
+    const { events, sink } = makeSink();
+    const t = new Telemetry(sink);
+    t.feedback('up', { kind: 'suggestion', file: 'a.ts', excerpt: '标题' });
+    t.feedback('down', { kind: 'chat', excerpt: '回答开头一小段' });
+    t.feedback('cancel', { kind: 'chat', excerpt: '回答开头一小段' });
+    t.feedback('note', { kind: 'suggestion', file: 'a.ts' });
+    expect(events).toHaveLength(4);
+    expect(events[0]).toMatchObject({ name: 'feedback', rating: 'up', targetKind: 'suggestion', file: 'a.ts' });
+    expect(events[1]).toMatchObject({ name: 'feedback', rating: 'down', targetKind: 'chat' });
+    expect(events[2].rating).toBe('cancel');
+    expect(events[3].rating).toBe('note');
+    for (const e of events) {
+      expect(e.kind).toBe('metric');
+      expect(typeof e.summary).toBe('string');
+    }
+  });
+
+  it('feedback：聊天目标的 summary 截断长 excerpt（summary 是给人扫的一行）', () => {
+    const { events, sink } = makeSink();
+    new Telemetry(sink).feedback('down', { kind: 'chat', excerpt: 'x'.repeat(200) });
+    expect((events[0].summary as string).length).toBeLessThan(80);
+  });
 });

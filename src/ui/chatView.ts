@@ -591,6 +591,8 @@ ${serialized}`,
     index?: number;
     kind?: string;
     name?: string;
+    rating?: string;
+    target?: { kind?: string; file?: string; excerpt?: string };
   }): Promise<void> {
     switch (msg.type) {
       case 'send':
@@ -687,6 +689,19 @@ ${serialized}`,
           this.onUiEvent?.(msg.name, msg);
         }
         break;
+      // 主动反馈三按钮（Good/Bad/Feedback）：只收白名单 rating，target 截断防面板塞进超长文本
+      case 'feedback': {
+        const rating = msg.rating ?? '';
+        const t = msg.target ?? {};
+        if (rating === 'up' || rating === 'down' || rating === 'cancel' || rating === 'note') {
+          this.telemetry?.feedback(rating, {
+            kind: t.kind === 'suggestion' ? 'suggestion' : 'chat',
+            file: typeof t.file === 'string' ? t.file : undefined,
+            excerpt: typeof t.excerpt === 'string' ? t.excerpt.slice(0, 120) : undefined,
+          });
+        }
+        break;
+      }
       case 'deepenSuggestion': {
         const kind = msg.kind === 'example' ? 'example' : 'explain';
         if (typeof msg.uriStr === 'string' && typeof msg.index === 'number') {

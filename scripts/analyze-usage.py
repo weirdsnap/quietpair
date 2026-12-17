@@ -69,6 +69,7 @@ def analyze(sessions):
     shown_events = 0
     stale_events = 0
     viewed = 0
+    feedback = collections.Counter()  # (rating, targetKind) → n
     chat_call_tokens = []
 
     for day, events in sessions:
@@ -108,6 +109,10 @@ def analyze(sessions):
                     stale_events += 1  # 注意：stale 埋点有重复噪音（KNOWN_ISSUES 已登记），只看量级
                 elif s.startswith('metric: viewed'):
                     viewed += 1
+                elif s.startswith('metric: feedback'):
+                    m = re.match(r'metric: feedback (\S+) \[(\w+)\]', s)
+                    if m:
+                        feedback[(m.group(1), m.group(2))] += 1
 
     # 未被分析轮认领的 companion usage = triage 分诊 + deepen 深化
     triage = []
@@ -135,6 +140,7 @@ def analyze(sessions):
         'shown_suggestions': shown_suggestions,
         'stale_events': stale_events,
         'viewed': viewed,
+        'feedback': feedback,
     }
 
 
@@ -225,6 +231,9 @@ def render(data, sessions, logs_dir):
     w('')
     w(f'- 上卡事件 {data["shown_events"]} 次，共 {data["shown_suggestions"]} 条建议')
     w(f'- 用户查看（viewed）{data["viewed"]} 次')
+    fb = data['feedback']
+    if fb:
+        w(f'- 主动反馈：' + '，'.join(f'{r}/{k} ×{n}' for (r, k), n in sorted(fb.items())))
     w(f'- stale 事件 {data["stale_events"]} 次（⚠️ 埋点有重复噪音，只看量级，见 KNOWN_ISSUES）')
     w('')
     return '\n'.join(out)

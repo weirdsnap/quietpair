@@ -852,6 +852,38 @@ body {
   display: none;
 }
 
+/* 主动反馈行（Good/Bad/Feedback）：建议卡和 AI 回答右下角，平时半透不抢戏 */
+.feedback-row {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  margin-top: 6px;
+  opacity: 0.55;
+}
+
+.feedback-row:hover {
+  opacity: 1;
+}
+
+.feedback-btn {
+  font-size: 11px;
+  padding: 1px 8px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.25));
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.feedback-btn:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+}
+
+.feedback-btn.active {
+  background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.3));
+  border-color: var(--vscode-focusBorder, transparent);
+}
+
 @keyframes pulse {
   0%,
   100% {

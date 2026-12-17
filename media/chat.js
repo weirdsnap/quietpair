@@ -200,9 +200,16 @@
     }, 50);
   }
 
-  // 所有「这轮助手输出结束」的出口统一走这里：先把最后一帧画出来再置空
+  // 所有「这轮助手输出结束」的出口统一走这里：先把最后一帧画出来再置空。
+  // 有实际文本的回答挂上反馈行（Good/Bad/Feedback）——此时 renderRich 已画完最后一帧，
+  // 之后不会再有流式重绘把反馈行冲掉
   function endAssistant() {
     flushAssistantRender();
+    if (currentAssistant && (currentAssistant.dataset.raw || '').trim()) {
+      currentAssistant.appendChild(
+        buildFeedbackRow({ kind: 'chat', excerpt: currentAssistant.dataset.raw.slice(0, 120) })
+      );
+    }
     currentAssistant = null;
   }
 
@@ -609,6 +616,48 @@
 
   const suggestions = new AnalysisCards.AnalysisCardRegistry(); // 同文件只留最新一轮分析卡（防堆叠）
 
+  // ---- 主动反馈：Good / Bad 一键打分（再点取消，可改判），Feedback 把这条带进输入框写原因 ----
+  // 打分是纯埋点（前端本地态，不持久化）；Feedback 复用引用 chip——正文随下一条聊天消息进 transcript
+  function buildFeedbackRow(target) {
+    const row = document.createElement('div');
+    row.className = 'feedback-row';
+    let current = null;
+    function send(rating) {
+      vscode.postMessage({ type: 'feedback', rating: rating, target: target });
+    }
+    function rateBtn(rating, text, title) {
+      const b = document.createElement('button');
+      b.className = 'feedback-btn';
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener('click', function () {
+        const next = current === rating ? null : rating;
+        current = next;
+        const btns = row.querySelectorAll('.feedback-btn');
+        for (const x of btns) {
+          x.classList.remove('active');
+        }
+        if (next) {
+          b.classList.add('active');
+        }
+        send(next || 'cancel');
+      });
+      return b;
+    }
+    row.appendChild(rateBtn('up', 'Good', 'This was useful'));
+    row.appendChild(rateBtn('down', 'Bad', 'This was wrong or not useful'));
+    const note = document.createElement('button');
+    note.className = 'feedback-btn';
+    note.textContent = 'Feedback';
+    note.title = 'Write feedback about this (quotes it into the input box)';
+    note.addEventListener('click', function () {
+      send('note');
+      setQuote('Feedback: ' + (target.file || target.excerpt.slice(0, 40)), target.excerpt);
+    });
+    row.appendChild(note);
+    return row;
+  }
+
   function buildSuggestionCard(headerText) {
     removeEmptyHint();
     const div = document.createElement('div');
@@ -661,6 +710,7 @@
     r.entry.div.classList.toggle('file-hidden', !r.visible);
     r.entry.headerLabel.textContent = '💡 Suggestions for ' + file;
     renderRich(r.entry.body, content);
+    r.entry.body.appendChild(buildFeedbackRow({ kind: 'suggestion', file: file, excerpt: (content || '').slice(0, 120) }));
     if (r.visible) {
       scrollToBottom();
     }
@@ -727,6 +777,8 @@
       }
     }
     entry.body.appendChild(row);
+    // 详情卡是「单条建议」的精确反馈目标（title 含 file:line），比摘要卡更能定位到哪条建议不行
+    entry.body.appendChild(buildFeedbackRow({ kind: 'suggestion', excerpt: (m.title || '').slice(0, 120) }));
     scrollToBottom();
   }
 
