@@ -87,3 +87,8 @@
 - **原问题**：模型输出无法解析成建议 JSON 时，原始输出整张渲染成建议卡（半截 JSON/乱码）。且 transcript 只记 `rawFallback: true` 不记内容，无法复盘失败原因。
 - **修复**：extension.ts rawFallback 分支——原文（截 3000 字符）落 transcript（新增 phase: 'raw' 事件），卡片换成诚实的 muted 提示（「输出无法解析，原文在 transcript」）。
 - **门禁**：registry 侧同 4 条；rawText 落盘由 Activity 视图可见验证（DOM 层无测试框架，属已知覆盖空白）。
+
+### 2026-12-17　回答完成抢 focus，用户在编辑器写一半的内容进聊天框（用户实测）
+- **原问题**：`setBusy(false)` 和选项卡弹出时无条件 `input.focus()`——webview 内的 focus() 会把 VS Code 整体焦点抢到面板。用户提完问切回编辑器写代码，回答一完成，后续击键全打进聊天输入框。
+- **修复**：新增 `focusIfPanelActive`——只有 `document.hasFocus()`（人本来就在面板里）才聚焦；异步完成事件（回答完毕、选项卡弹出）一律不抢。保留两条主动意图路径：点 Discuss（意图就是打字）和点 Feedback 展开输入框。`view.show(true)`（preserveFocus）本来就不抢，不动。
+- **门禁**：DOM 行为无测试框架（已知覆盖空白），靠 F5 人工验证：提问→切回编辑器打字→回答完成后焦点应留在编辑器。

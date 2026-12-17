@@ -448,7 +448,9 @@
     div.appendChild(custom);
     messages.appendChild(div);
     scrollToBottom();
-    custom.focus();
+    // 选项卡是异步弹出的，出现时用户可能已切回编辑器写代码——只有人还在面板里才聚焦，
+    // 否则打到一半的代码会被拽进这个输入框（2026-12-17 用户实测踩到）
+    focusIfPanelActive(custom);
   }
 
   function setBusy(busy) {
@@ -460,7 +462,16 @@
     document.getElementById('init-btn').disabled = busy;
     input.disabled = false;
     if (!busy) {
-      input.focus();
+      focusIfPanelActive(input);
+    }
+  }
+
+  // 异步完成事件（回答完毕、卡片弹出）不许抢焦点：用户可能已切回编辑器，
+  // 程序化的 focus() 会把 webview 整个抢过来，人家写一半的内容全进聊天框。
+  // 只有焦点本来就在面板里（刚发完消息等连续操作）才顺手聚焦
+  function focusIfPanelActive(el) {
+    if (document.hasFocus()) {
+      el.focus();
     }
   }
 
