@@ -92,3 +92,13 @@
 - **原问题**：`setBusy(false)` 和选项卡弹出时无条件 `input.focus()`——webview 内的 focus() 会把 VS Code 整体焦点抢到面板。用户提完问切回编辑器写代码，回答一完成，后续击键全打进聊天输入框。
 - **修复**：新增 `focusIfPanelActive`——只有 `document.hasFocus()`（人本来就在面板里）才聚焦；异步完成事件（回答完毕、选项卡弹出）一律不抢。保留两条主动意图路径：点 Discuss（意图就是打字）和点 Feedback 展开输入框。`view.show(true)`（preserveFocus）本来就不抢，不动。
 - **门禁**：DOM 行为无测试框架（已知覆盖空白），靠 F5 人工验证：提问→切回编辑器打字→回答完成后焦点应留在编辑器。
+
+### 2026-12-18　DeepSeek DSML 泄漏吃掉工具调用（rawFallback 真凶，日志实证）
+- **原问题**：DeepSeek 偶尔把原生 DSML 工具调用语法（`<｜｜DSML｜｜ calls>…invoke…`）写进 content 而不走 `tool_calls` 通道。解析器认不出 → 当成最终回答 → JSON 解析失败 → rawFallback。实测 12-17 的 3 条 raw 事件 3/3 全是 DSML；12-15 也有 25 处。守望零产出轮次（19%）的大部分来源于此。
+- **修复**：`llm.ts` 新增纯函数 `parseDsmlToolCalls`——`tool_calls` 主通道为空且 content 含完整闭合的 DSML calls 块时解析转换（多 invoke / string 与 JSON 参数分流）；半截泄漏不转换，仍走 rawFallback 落盘。钩在 `accToResult`：主通道有正常 tool_calls 时不动 content，不抢主通道。
+- **门禁**：`tests/unit/llm.test.ts` 新增 8 条（真实样本 / 多 invoke / JSON 参数 / 正文保留 / 半截 null / 端到端转换 / 不抢主通道）。
+
+### 2026-12-18　chat 引用过期文件内容当论据（用户 2 次 down 反馈实证）
+- **原问题**：AI 在对话里说「01 篇用的就是这个写法」，但 lock_guard 早已被用户从 01 删除——凭对话里的旧片段断言文件当前内容，被用户当场抓包（feedback down ×2）。
+- **修复**：SYSTEM_PROMPT 新增铁律——断言文件内容前（「某文件有/没有某段代码」「X 用的就是这个写法」）必须先 read_file 核实现状；对话里的旧片段和模型记忆随时过期。
+- **门禁**：prompt 层修复无单测（prompts.test.ts 只管结构）；效果经 feedback 事件后续观察——同类 down 应消失。

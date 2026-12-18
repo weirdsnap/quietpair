@@ -129,3 +129,86 @@ describe('chatCompletion：流收尾边界', () => {
     expect(result.toolCalls).toEqual([{ id: 'call_9', name: 'list_files', arguments: '{}' }]);
   });
 });
+
+// ---- DSML 兼容适配（DeepSeek 偶尔把原生工具调用写进 content，实测 rawFallback 3/3 都是它）----
+
+import { parseDsmlToolCalls } from '../../src/core/llm';
+
+// 2026-12-17 日志里的真实样本（全角竖线是 DSML 标记的一部分，不是排版错误）
+const DSML_SAMPLE = `<｜｜DSML｜｜ calls>
+<｜｜DSML｜｜ invoke name="list_files">
+<｜｜DSML｜｜ parameter name="path" string="true">posts/cpp</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>`;
+
+describe('parseDsmlToolCalls：DSML → 标准 tool_calls', () => {
+  it('真实样本：单 invoke 单参数转换，DSML 从 content 剥除', () => {
+    const r = parseDsmlToolCalls(DSML_SAMPLE);
+    expect(r).not.toBeNull();
+    expect(r!.toolCalls).toEqual([{ id: 'dsml-0', name: 'list_files', arguments: '{"path":"posts/cpp"}' }]);
+    expect(r!.content).toBe('');
+  });
+
+  it('一个 calls 块里多个 invoke → 多个 toolCall，id 递增', () => {
+    const text = `<｜｜DSML｜｜ calls>
+<｜｜DSML｜｜ invoke name="read_file">
+<｜｜DSML｜｜ parameter name="path" string="true">a.ts</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+<｜｜DSML｜｜ invoke name="list_files">
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>`;
+    const r = parseDsmlToolCalls(text);
+    expect(r!.toolCalls.map((t) => [t.id, t.name, t.arguments])).toEqual([
+      ['dsml-0', 'read_file', '{"path":"a.ts"}'],
+      ['dsml-1', 'list_files', '{}'],
+    ]);
+  });
+
+  it('无 string="true" 的参数按 JSON 解析（数字/布尔/对象）', () => {
+    const text = `<｜｜DSML｜｜ calls>
+<｜｜DSML｜｜ invoke name="read_file">
+<｜｜DSML｜｜ parameter name="limit">20</｜｜DSML｜｜ parameter>
+<｜｜DSML｜｜ parameter name="path" string="true">a.ts</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>`;
+    const r = parseDsmlToolCalls(text);
+    expect(JSON.parse(r!.toolCalls[0].arguments)).toEqual({ limit: 20, path: 'a.ts' });
+  });
+
+  it('DSML 前后的正文保留，只剥 calls 块', () => {
+    const r = parseDsmlToolCalls(`先看看。\n${DSML_SAMPLE}\n等结果。`);
+    expect(r!.content).toBe('先看看。\n\n等结果。');
+  });
+
+  it('半截 DSML（无闭合 calls）→ null（交给上层 rawFallback 落盘）', () => {
+    expect(parseDsmlToolCalls('<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="x">')).toBeNull();
+  });
+
+  it('无 DSML → null', () => {
+    expect(parseDsmlToolCalls('{"suggestions": []}')).toBeNull();
+    expect(parseDsmlToolCalls('')).toBeNull();
+  });
+});
+
+describe('chatCompletion：DSML 端到端', () => {
+  it('tool_calls 为空且 content 是 DSML → 结果里转成 toolCalls', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse([{ choices: [{ delta: { content: DSML_SAMPLE } }] }])
+    ));
+    const result = await chatCompletion(baseOpts);
+    expect(result.toolCalls).toEqual([{ id: 'dsml-0', name: 'list_files', arguments: '{"path":"posts/cpp"}' }]);
+    expect(result.content).toBe('');
+  });
+
+  it('已有正常 tool_calls 时不动 content（DSML 残留留给上层记录，不抢主通道）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse([
+        { choices: [{ delta: { tool_calls: [{ id: 'call_1', function: { name: 'read_file', arguments: '{}' } }] } }] },
+        { choices: [{ delta: { content: DSML_SAMPLE } }] },
+      ])
+    ));
+    const result = await chatCompletion(baseOpts);
+    expect(result.toolCalls).toEqual([{ id: 'call_1', name: 'read_file', arguments: '{}' }]);
+    expect(result.content).toBe(DSML_SAMPLE);
+  });
+});

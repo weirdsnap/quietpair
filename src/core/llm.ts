@@ -125,13 +125,64 @@ export function applyChunk(chunk: any, acc: SseAccumulator, handlers: SseHandler
 }
 
 function accToResult(acc: SseAccumulator, aborted: boolean | undefined): ChatCompletionResult {
+  let content = acc.content;
+  let toolCalls = [...acc.toolCalls.values()].filter((tc) => tc.id);
+  // DeepSeek 兼容：模型偶尔把原生 DSML 工具调用写进 content 而不走 tool_calls 通道
+  //（2026-12-17 实测：守望 3/3 的 rawFallback 全是这个形态）。只在主通道为空时适配，
+  // 正常 tool_calls 存在时 DSML 残留原样留给上层记录，不抢主通道。
+  if (toolCalls.length === 0 && content.includes('DSML')) {
+    const dsml = parseDsmlToolCalls(content);
+    if (dsml) {
+      content = dsml.content;
+      toolCalls = dsml.toolCalls;
+    }
+  }
   return {
-    content: acc.content,
+    content,
     reasoning: acc.reasoning || undefined,
-    toolCalls: [...acc.toolCalls.values()].filter((tc) => tc.id),
+    toolCalls,
     usage: acc.usage,
     aborted,
   };
+}
+
+/**
+ * DSML（DeepSeek 原生工具调用格式）→ 标准 ToolCall。全角竖线是标记的一部分。
+ * 只转换完整闭合的 calls 块；半截泄漏（流被截断）返回 null，交给上层 rawFallback 落盘。
+ * 参数带 string="true" 按字符串字面量，否则按 JSON 解析（DeepSeek DSML 约定），解析失败退化为字符串。
+ */
+export function parseDsmlToolCalls(content: string): { content: string; toolCalls: ToolCall[] } | null {
+  const CALLS_RE = /<｜｜DSML｜｜ calls>([\s\S]*?)<\/｜｜DSML｜｜ calls>/g;
+  const INVOKE_RE = /<｜｜DSML｜｜ invoke name="([^"]+)">([\s\S]*?)<\/｜｜DSML｜｜ invoke>/g;
+  const PARAM_RE = /<｜｜DSML｜｜ parameter name="([^"]+)"([^>]*)>([\s\S]*?)<\/｜｜DSML｜｜ parameter>/g;
+
+  const toolCalls: ToolCall[] = [];
+  let stripped = content;
+  let matched = false;
+  for (const callsMatch of content.matchAll(CALLS_RE)) {
+    matched = true;
+    stripped = stripped.replace(callsMatch[0], '');
+    for (const inv of callsMatch[1].matchAll(INVOKE_RE)) {
+      const args: Record<string, unknown> = {};
+      for (const p of inv[2].matchAll(PARAM_RE)) {
+        const raw = p[3].trim();
+        if (p[2].includes('string="true"')) {
+          args[p[1]] = raw;
+        } else {
+          try {
+            args[p[1]] = JSON.parse(raw);
+          } catch {
+            args[p[1]] = raw;
+          }
+        }
+      }
+      toolCalls.push({ id: `dsml-${toolCalls.length}`, name: inv[1], arguments: JSON.stringify(args) });
+    }
+  }
+  if (!matched || toolCalls.length === 0) {
+    return null;
+  }
+  return { content: stripped.trim(), toolCalls };
 }
 
 export async function chatCompletion(options: ChatCompletionOptions): Promise<ChatCompletionResult> {
