@@ -48,6 +48,11 @@ describe('COMPANION_PROMPT：守望分析的核心约束', () => {
     expect(COMPANION_PROMPT).toContain('半成品');
   });
 
+  it('半成品姿态是猜意图而非报错：L2/L3 只给已完成代码', () => {
+    expect(COMPANION_PROMPT).toContain('意图');
+    expect(COMPANION_PROMPT).toContain('已完成但有问题');
+  });
+
   it('元认知提问字段（reflect）', () => {
     expect(COMPANION_PROMPT).toContain('reflect');
     expect(COMPANION_PROMPT).toContain('元认知');
