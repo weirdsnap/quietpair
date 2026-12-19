@@ -219,7 +219,8 @@ export class Companion implements vscode.Disposable {
 
   private async analyzeActive(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.uri.scheme !== 'file') {
+    // 工作区外的文件（全局日志、临时打开的外部文件）不做自动守望；手动 analyzeNow 不受此限
+    if (!editor || editor.document.uri.scheme !== 'file' || !vscode.workspace.getWorkspaceFolder(editor.document.uri)) {
       return;
     }
 

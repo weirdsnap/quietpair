@@ -124,8 +124,9 @@ export function activate(context: vscode.ExtensionContext) {
       }
     },
     onInvalidate: (uri) => {
-      telemetry.suggestionStale(vscode.workspace.asRelativePath(uri), annotations.count(uri));
-      annotations.markPending(uri); // 编辑后标注降级为待确认，等新分析或用户点「✓ 改好了」
+      // 只记「非 pending → pending」的跳变：连续击键是一次变陈旧，不是 N 次（曾一天灌 1062 条噪音）
+      const newlyStale = annotations.markPending(uri);
+      telemetry.suggestionStale(vscode.workspace.asRelativePath(uri), newlyStale);
     },
     onNotice: (message) => chatProvider.notice(message),
     onDebug: (event, data) => logger.event('companion', { phase: event, ...data }),

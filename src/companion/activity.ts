@@ -14,6 +14,8 @@ interface EditRecord {
 }
 
 const WINDOW_MS = 15 * 60 * 1000;
+// opens 数组的硬上限：窗口语义上 15 分钟内正常切换远低于此数
+const OPENS_CAP = 200;
 const MAX_OPENED = 5;
 
 export class ActivityTracker implements vscode.Disposable {
@@ -50,6 +52,10 @@ export class ActivityTracker implements vscode.Disposable {
       vscode.window.onDidChangeActiveTextEditor((e) => {
         if (e && e.document.uri.scheme === 'file') {
           this.opens.push({ file: vscode.workspace.asRelativePath(e.document.uri), time: Date.now() });
+          // 窗口只有 15 分钟，但数组本身无界：长时间会话里反复切换文件会一直涨
+          if (this.opens.length > OPENS_CAP) {
+            this.opens.splice(0, this.opens.length - OPENS_CAP);
+          }
         }
       })
     );

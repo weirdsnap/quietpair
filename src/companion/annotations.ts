@@ -34,6 +34,22 @@ export function levelIcon(level: SuggestionLevel): string {
   return level === 3 ? '🚨' : level === 2 ? '⚠️' : '💡';
 }
 
+/**
+ * 编辑降级判定（纯函数）：把非待确认条目标为待确认，返回新降级条数。
+ * 0 = 早已全部 pending——调用方据此不重复埋点：用户连续击键只是一次「变陈旧」，
+ * 之前每次击键都落一条 stale 事件，12-18 一天灌了 1062 条把漏斗淹没。
+ */
+export function markItemsPending(items: { pending?: boolean }[]): number {
+  let n = 0;
+  for (const s of items) {
+    if (!s.pending) {
+      s.pending = true;
+      n++;
+    }
+  }
+  return n;
+}
+
 export class AnnotationManager implements vscode.Disposable {
   private suggestions = new Map<string, Suggestion[]>();
   private changeEmitter = new vscode.EventEmitter<void>();
@@ -105,17 +121,19 @@ export class AnnotationManager implements vscode.Disposable {
   }
 
   // 用户编辑了文件：标注不消失，降级为待确认（变暗 + 退出问题面板），
-  // 等下一次分析刷新，或用户点「✓ 改好了」触发复审
-  markPending(uri: vscode.Uri): void {
+  // 等下一次分析刷新，或用户点「✓ 改好了」触发复审。
+  // 返回新降级的条数（0 = 早已全 pending）：埋点只记「跳变」，连续编辑不重复计
+  markPending(uri: vscode.Uri): number {
     const items = this.suggestions.get(uri.toString());
     if (!items || items.length === 0) {
-      return;
+      return 0;
     }
-    for (const s of items) {
-      s.pending = true;
+    const n = markItemsPending(items);
+    if (n > 0) {
+      this.refresh(uri);
+      this.changeEmitter.fire();
     }
-    this.refresh(uri);
-    this.changeEmitter.fire();
+    return n;
   }
 
   get(uriStr: string, index: number): Suggestion | undefined {

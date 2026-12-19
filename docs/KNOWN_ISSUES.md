@@ -6,36 +6,6 @@
 
 ---
 
-## ⚪ P3-1　init 选项卡挂着时按 ■ 打断无效
-
-**场景**：init 流程弹出「How would you like to start?」选项卡、且当前没有 Agent 运行在跑时，用户按 ■ Stop 想取消——没有任何反应，只能点选项卡上的选项才能继续。
-
-**根因**：`src/ui/chatView.ts:539-554` — `requestChoice` 的 abort 监听挂在 `this.currentAbort` 上；init 弹选项卡发生在 run 开始之前，`currentAbort` 为 null，监听从未注册，Promise 只能被点选解决。
-
-**预计方案**：选项卡本身加「取消」选项（init 已有 Cancel，但 ask_user 工具弹的卡没有），或 stopRun 时也 resolve 所有 pendingChoices（视为「未做选择」）。优先级低：现状只是 UX 不顺畅，不会卡死。
-
----
-
-## ⚪ P3-2　ActivityTracker.opens 无界增长
-
-**场景**：超长会话（VS Code 连续开几天），每次切换编辑器标签都往 `opens` 数组 push 一条，从不修剪——几千上万条小对象累积。
-
-**根因**：`src/companion/activity.ts:52` — push 无上限；`summarize()` 只读 15 分钟窗口内的条目，但数组本身不清理。
-
-**预计方案**：push 时顺手截断（保留最近 N 条或删掉窗口外前缀）。无害不紧急，下次动 activity.ts 时顺带修。
-
----
-
-## ⚪ P3-3　守望会分析工作区外的文件（2026-12-17 日志发现）
-
-**场景**：编辑器切到不属于当前工作区的文件（日志实证：用户在 vs_agent 工作区里打开了博客仓库的 `posts/cpp/ch06/01.md`），守望照样触发分析，transcript 里 file 字段落成绝对路径。
-
-**影响**：分析本身是只读的，无害；但①花了不该花的 token，②绝对路径让「每文件最新卡」等按 relPath 键控的逻辑键不一致，③跨工作区的上下文对模型是干扰。
-
-**预计方案**：分析入口加一道「在工作区内」检查（`vscode.workspace.asRelativePath` 结果为绝对路径 = 不在工作区，跳过或降级为仅当用户手动 Analyze 时才跑）。等下次动 companion 调度时一并处理。
-
----
-
 ## 体检中确认健康的部分（2026-11-22）
 
 - 前后端消息协议双向完全对齐（chat.js 发出 21 种 / 接收 24 种，contract test 强制）
@@ -46,6 +16,26 @@
 ---
 
 ## 已修复存档
+
+### 2026-12-19　stale 埋点跳变淹没数据（12-18 基线发现：一天 1062 条噪音事件）
+- **原问题**：同一文件的同一条建议，用户在编辑器里每敲一个字就触发一次 invalidate → `markPending` 幂等降级但调用方照样落 `stale` 事件——同一建议被记几十上百次，漏斗数据无法看。
+- **修复**：`annotations.markPending` 返回值改为「本次新降级的条数」（抽出纯函数 `markItemsPending`），为 0（早已全 pending）时跳过装饰刷新和事件发射；`suggestionStale(file, count)` 只在 count>0 落事件。
+- **门禁**：`tests/unit/annotations.test.ts` 新建 4 条（全新降级 / 连续击键第二次为 0 / 混合态只算新增 / 空数组）。
+
+### 2026-12-19　P3-1 init 选项卡挂着时打断无效
+- **原问题**：init 选项卡弹出时 run 未开始、currentAbort 为 null，requestChoice 的 abort 监听挂不上，按 ■ 无反应，Promise 永远悬着。
+- **修复**：`stopRun()` 兜底了结——除 abort 外遍历 pendingChoices 全部 resolve（视为「未做选择」）、pendingApprovals 全部 resolve(false)；已删 id 的迟到点选被安全忽略。
+- **门禁**：`tests/stubbed/chatView.test.ts` 新增 2 条（选项卡兜底 resolve + 迟到点选安全 / 审批兜底拒绝）。
+
+### 2026-12-19　P3-2 ActivityTracker.opens 无界增长
+- **原问题**：每次切换编辑器标签都 push，从不修剪；窗口语义只有 15 分钟，数组本身无界。
+- **修复**：push 后超 200 条从头部截断（OPENS_CAP）。
+- **门禁**：`tests/unit/activity.test.ts` 新建 2 条（250 次切换截断到 200 且保留最新 / 非 file 协议不记录）；vscode 桩补 `onDidChangeTextDocument`。
+
+### 2026-12-19　P3-3 守望分析工作区外文件
+- **原问题**：编辑器切到工作区外文件（日志实证：在 vs_agent 里打开博客仓库文件），守望照样分析，烧 token 且绝对路径搅乱按 relPath 键控的逻辑。
+- **修复**：两个自动入口加 `getWorkspaceFolder` 守卫——`analyzeActive`（防抖/安定路径）与 `SaveTriage` 的 onDidSave 监听；手动 analyzeNow / 聊天请求不受限。
+- **门禁**：`tests/stubbed/triage.test.ts` 新建 2 条（外部文件不取 key 不进管道 / 内部文件守卫放行）；vscode 桩补 `getWorkspaceFolder`、可触发的 `onDidSaveTextDocument`、`languages.getDiagnostics`。
 
 ### 2026-11-22　P1-1 打断多组工具调用毁 history
 - **原问题**：组间 abort 时 assistant 消息带着全部 tool_calls 先入 history，未执行的调用永远缺 tool 响应 → 下一轮请求被 API 整个拒绝，只能 Clear 恢复。

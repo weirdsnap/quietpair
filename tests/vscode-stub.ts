@@ -52,6 +52,43 @@ export const workspace = {
       },
     };
   },
+  // ActivityTracker 注册用；测试暂不需要触发文档变更，先只收监听
+  onDidChangeTextDocument(_listener: (e: unknown) => void) {
+    return { dispose() {} };
+  },
+  onDidSaveTextDocument(listener: (doc: unknown) => void) {
+    saveListeners.push(listener);
+    return { dispose() {} };
+  },
+  // uri 在工作区根之下则返回所在文件夹，否则 undefined（贴近真机语义）
+  getWorkspaceFolder(u: { fsPath: string }) {
+    const root = state.workspaceRoot;
+    if (!root) {
+      return undefined;
+    }
+    const rel = path.relative(root, u.fsPath);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? { uri: { fsPath: root } } : undefined;
+  },
+};
+
+const saveListeners: Array<(doc: unknown) => void> = [];
+
+/** 触发一次「文档已保存」（triage 测试用） */
+export function fireDidSave(doc: unknown): void {
+  for (const l of saveListeners) {
+    l(doc);
+  }
+}
+
+export enum DiagnosticSeverity {
+  Error = 0,
+  Warning = 1,
+  Information = 2,
+  Hint = 3,
+}
+
+export const languages = {
+  getDiagnostics: (_uri?: unknown): never[] => [],
 };
 
 const activeEditorListeners: Array<(e: unknown) => void> = [];

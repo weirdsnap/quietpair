@@ -560,6 +560,16 @@ ${serialized}`,
 
   stopRun(): void {
     this.currentAbort?.abort();
+    // run 开始前（如 init 的选项卡）currentAbort 还是 null，abort 监听挂不上，
+    // 挂起的提问/审批会永远悬着——这里兜底了结；已删除 id 的迟到点选会被安全忽略
+    for (const [id, resolve] of this.pendingChoices) {
+      this.pendingChoices.delete(id);
+      resolve('（用户打断了这次提问，未做选择）');
+    }
+    for (const [id, resolve] of this.pendingApprovals) {
+      this.pendingApprovals.delete(id);
+      resolve(false);
+    }
   }
 
   // ask_user 工具的后端：发选项卡到面板，挂起等用户点选/自填；打断时视为跳过

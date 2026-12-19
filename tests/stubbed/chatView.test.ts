@@ -26,6 +26,12 @@ const mockCompletion = vi.mocked(chatCompletion);
 
 let tmpRoot: string;
 let logger: Logger;
+const loggers: Logger[] = [];
+
+function newLogger(): void {
+  logger = new Logger({ globalStorageUri: { fsPath: tmpRoot } } as never);
+  loggers.push(logger);
+}
 
 function memento(): { get: (k: string) => unknown; update: (k: string, v: unknown) => Promise<void> } {
   const m = new Map<string, unknown>();
@@ -71,14 +77,18 @@ beforeAll(() => {
   setWorkspaceRoot(tmpRoot);
 });
 
-afterAll(() => {
-  logger?.dispose();
+afterAll(async () => {
+  for (const l of loggers) {
+    l.dispose();
+  }
+  // WriteStream 的 open 是异步的：等它拿到 fd 再删临时目录，否则 ENOENT
+  await new Promise((r) => setTimeout(r, 100));
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
 describe('compactNow × clear 竞态（P2-1）', () => {
   it('压缩进行中 Clear：压缩被打断，旧摘要不得复活进已清空的 history', async () => {
-    logger = new Logger({ globalStorageUri: { fsPath: tmpRoot } } as never);
+    newLogger();
     // 压缩的 LLM 调用挂起：遵守 signal（真实客户端如此），也可手动放行
     let release: ((v: { content: string; toolCalls: never[] }) => void) | undefined;
     mockCompletion.mockImplementation(({ signal }) => {
@@ -102,5 +112,36 @@ describe('compactNow × clear 竞态（P2-1）', () => {
     const history = getHistory(provider);
     expect(history).toHaveLength(1); // 只剩 system
     expect(history.some((m) => typeof m.content === 'string' && m.content.startsWith(SUMMARY_PREFIX))).toBe(false);
+  });
+});
+
+describe('stopRun 兜底了结挂起交互（P3-1）', () => {
+  it('run 尚未开始时选项卡挂起：stopRun 必须 resolve，迟到的点选被忽略', async () => {
+    newLogger();
+    const provider = makeProvider();
+    // currentAbort 为 null（init 提问发生在 run 开始前），requestChoice 的 abort 监听挂不上
+    const p = (
+      provider as unknown as { requestChoice(q: string, o: { label: string }[]): Promise<string> }
+    ).requestChoice('从哪开始？', [{ label: 'A' }]);
+
+    provider.stopRun();
+
+    await expect(p).resolves.toBe('（用户打断了这次提问，未做选择）');
+    // 修复前这里会永远悬着；迟到点选（id 已删）不得抛错
+    await (
+      provider as unknown as { handleMessage(m: unknown): Promise<void> }
+    ).handleMessage({ type: 'choiceAnswer', id: '不存在的-id', answer: 'A' });
+  });
+
+  it('stopRun 同时了结挂起的审批（视为拒绝）', async () => {
+    newLogger();
+    const provider = makeProvider();
+    const p = (
+      provider as unknown as { requestApproval(a: string, d: string): Promise<boolean> }
+    ).requestApproval('run_command', 'rm -rf /tmp/x');
+
+    provider.stopRun();
+
+    await expect(p).resolves.toBe(false);
   });
 });

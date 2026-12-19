@@ -37,7 +37,8 @@ export class SaveTriage implements vscode.Disposable {
     private readonly activity?: ActivityTracker,
   ) {
     this.listener = vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (doc.uri.scheme === 'file') {
+      // 工作区外的文件（全局日志、临时打开的外部文件）不进守望管道
+      if (doc.uri.scheme === 'file' && vscode.workspace.getWorkspaceFolder(doc.uri)) {
         void this.triageOnSave(doc);
       }
     });
