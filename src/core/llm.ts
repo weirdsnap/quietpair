@@ -41,6 +41,9 @@ export interface ChatCompletionOptions {
   onToken?: (text: string) => void;
   // 推理模型（deepseek-reasoner 等）的思考流 delta.reasoning_content；普通模型不会触发
   onReasoning?: (text: string) => void;
+  // 输出预算上限：不设则由网关默认兜底（DeepSeek 系默认偏小，长 JSON 输出会被截断——
+  // 推理模型的 reasoning 还共享这份预算，2026-12-19 实测守望建议被切在半截）
+  maxTokens?: number;
   signal?: AbortSignal;
 }
 
@@ -50,6 +53,8 @@ export interface ChatCompletionResult {
   reasoning?: string;
   toolCalls: ToolCall[];
   usage?: TokenUsage;
+  // 网关给的结束原因：length=预算截断（输出被切），stop=模型自己停。截断诊断的第一证据
+  finishReason?: string;
   aborted?: boolean;
 }
 
@@ -61,6 +66,7 @@ export interface SseAccumulator {
   // index → 累积中的 tool call。用 Map 不用数组：index 缺省时归并到最后一个槽位，
   // 天然不存在数组下标语义的 -1 bug（曾导致首个 delta 缺 index 时整个调用被静默丢弃）
   toolCalls: Map<number, ToolCall>;
+  finishReason?: string;
 }
 
 export interface SseHandlers {
@@ -89,6 +95,10 @@ export function applyChunk(chunk: any, acc: SseAccumulator, handlers: SseHandler
     };
   }
   const delta = chunk?.choices?.[0]?.delta;
+  const finishReason = chunk?.choices?.[0]?.finish_reason;
+  if (typeof finishReason === 'string' && finishReason) {
+    acc.finishReason = finishReason;
+  }
   if (!delta) {
     return;
   }
@@ -142,6 +152,7 @@ function accToResult(acc: SseAccumulator, aborted: boolean | undefined): ChatCom
     reasoning: acc.reasoning || undefined,
     toolCalls,
     usage: acc.usage,
+    finishReason: acc.finishReason,
     aborted,
   };
 }
@@ -186,7 +197,7 @@ export function parseDsmlToolCalls(content: string): { content: string; toolCall
 }
 
 export async function chatCompletion(options: ChatCompletionOptions): Promise<ChatCompletionResult> {
-  const { baseUrl, apiKey, model, messages, tools, onToken, onReasoning, signal } = options;
+  const { baseUrl, apiKey, model, messages, tools, onToken, onReasoning, maxTokens, signal } = options;
 
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -201,6 +212,7 @@ export async function chatCompletion(options: ChatCompletionOptions): Promise<Ch
       stream: true,
       // 流式模式默认不返回 token 用量，要求末尾追加 usage chunk（OpenAI/DeepSeek/Kimi 均支持）
       stream_options: { include_usage: true },
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
     }),
     signal,
   });

@@ -102,3 +102,8 @@
 - **原问题**：AI 在对话里说「01 篇用的就是这个写法」，但 lock_guard 早已被用户从 01 删除——凭对话里的旧片段断言文件当前内容，被用户当场抓包（feedback down ×2）。
 - **修复**：SYSTEM_PROMPT 新增铁律——断言文件内容前（「某文件有/没有某段代码」「X 用的就是这个写法」）必须先 read_file 核实现状；对话里的旧片段和模型记忆随时过期。
 - **门禁**：prompt 层修复无单测（prompts.test.ts 只管结构）；效果经 feedback 事件后续观察——同类 down 应消失。
+
+### 2026-12-19　推理模型输出被截断，整轮建议作废（rawFallback 第二真凶，日志实证）
+- **原问题**：DSML 修掉后又现 rawFallback——这次的原文是**写到一半的合法 JSON**（两条建议，第二条截断在字符串中间）。根因：建议 JSON 结构大（5 条 × quote/fix/reflect），推理模型的 reasoning 还共享输出预算，网关默认 max_tokens 偏小 → finish_reason=length 截断 → 整轮 13k tokens 白烧、产出为零，用户 down。
+- **修复三件套**：① `salvageSuggestions` 截断打捞——栈式配对扫出所有闭合对象逐个解析，救回已写完的建议（外层对象通常不闭合，救的是数组里的内层对象；不造半成品）；② 分析调用显式 `maxTokens: 16384` 给足预算；③ `finish_reason` 全链路透传（llm.ts accumulator → ChatCompletionResult → analyzer 落盘）——length=预算切 / stop=模型自己停，下次再失败直接判因不用猜。
+- **门禁**：`tests/unit/suggestions.test.ts` 新建 6 条（真实截断样本缩编 / 字符串内花括号不干扰 / 无可救回空 / 规范化同口径）；llm.test.ts +2（finish_reason 透传 / max_tokens 请求体）。教训记档：打捞扫描器第一版只收 depth-0 对象，被截断的外层永远不闭合——测试先行当场抓出。

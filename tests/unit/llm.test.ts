@@ -212,3 +212,28 @@ describe('chatCompletion：DSML 端到端', () => {
     expect(result.content).toBe(DSML_SAMPLE);
   });
 });
+
+describe('chatCompletion：finish_reason 与 max_tokens', () => {
+  it('finish_reason 透传（截断诊断的第一证据：length=预算切，stop=模型自己停）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      sseResponse([
+        { choices: [{ delta: { content: '{"suggestions":[{"line":1' } }] },
+        { choices: [{ delta: {}, finish_reason: 'length' }] },
+      ])
+    ));
+    const result = await chatCompletion(baseOpts);
+    expect(result.finishReason).toBe('length');
+  });
+
+  it('maxTokens 选项写进请求体；不传则不出现（网关默认兜底）', async () => {
+    let body = '';
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      body = String(init.body);
+      return sseResponse([{ choices: [{ delta: { content: 'ok' } }] }]);
+    }));
+    await chatCompletion({ ...baseOpts, maxTokens: 16384 });
+    expect(JSON.parse(body).max_tokens).toBe(16384);
+    await chatCompletion(baseOpts);
+    expect(JSON.parse(body)).not.toHaveProperty('max_tokens');
+  });
+});

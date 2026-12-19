@@ -39,6 +39,29 @@ export interface AnalyzerDeps {
   onCooldownDefer(waitMs: number): void;
 }
 
+/** 单条建议的字段规范化：parse 与 salvage 同一口径（非法行号归 undefined，未知级别归 L1） */
+function normalizeSuggestion(s: any): Suggestion | null {
+  if (!s || typeof s.title !== 'string' || typeof s.detail !== 'string') {
+    return null;
+  }
+  let level: SuggestionLevel = 1;
+  if (s.level === 2 || s.level === 3) {
+    level = s.level;
+  } else if (s.severity === 'warning') {
+    level = 2;
+  }
+  return {
+    line: typeof s.line === 'number' && s.line >= 1 ? Math.floor(s.line) : undefined,
+    level,
+    title: String(s.title),
+    detail: String(s.detail),
+    fix: typeof s.fix === 'string' && s.fix.trim() ? s.fix : undefined,
+    reflect: typeof s.reflect === 'string' && s.reflect.trim() ? s.reflect : undefined,
+    // 原始 quote 原样带出，由 analyzer 校验后提升为 anchor（校验不过降级行号截取弱锚）
+    quote: typeof s.quote === 'string' && s.quote.trim() ? s.quote : undefined,
+  };
+}
+
 /** 解析模型返回的 JSON 建议；完全无法解析时返回 null（区别于「没有问题」的空数组） */
 export function parseSuggestions(text: string): Suggestion[] | null {
   const match = text.match(/\{[\s\S]*\}/);
@@ -51,28 +74,61 @@ export function parseSuggestions(text: string): Suggestion[] | null {
       return null;
     }
     return obj.suggestions
-      .filter((s: any) => s && typeof s.title === 'string' && typeof s.detail === 'string')
-      .map((s: any) => {
-        let level: SuggestionLevel = 1;
-        if (s.level === 2 || s.level === 3) {
-          level = s.level;
-        } else if (s.severity === 'warning') {
-          level = 2;
-        }
-        return {
-          line: typeof s.line === 'number' && s.line >= 1 ? Math.floor(s.line) : undefined,
-          level,
-          title: String(s.title),
-          detail: String(s.detail),
-          fix: typeof s.fix === 'string' && s.fix.trim() ? s.fix : undefined,
-          reflect: typeof s.reflect === 'string' && s.reflect.trim() ? s.reflect : undefined,
-          // 原始 quote 原样带出，由 analyzer 校验后提升为 anchor（校验不过降级行号截取弱锚）
-          quote: typeof s.quote === 'string' && s.quote.trim() ? s.quote : undefined,
-        };
-      });
+      .map(normalizeSuggestion)
+      .filter((s: Suggestion | null): s is Suggestion => s !== null);
   } catch {
     return null;
   }
+}
+
+/**
+ * 截断打捞：输出被 max_tokens 切掉时（finish_reason=length），完整 JSON 必然解析失败，
+ * 但已写完的建议对象是闭合的。扫出所有完整 {...} 逐个解析，救回合法建议。
+ * 扫描是迷你 JSON 状态机：字符串内的花括号/转义不影响深度计数。
+ * 2026-12-19 实测：推理模型的 reasoning 吃掉输出预算，两条建议写好一条半，整条被切。
+ */
+export function salvageSuggestions(text: string): Suggestion[] {
+  // 栈式配对：每个 { 压栈起始位置，} 弹出即得一个完整对象——任意深度的闭合对象都收
+  //（外层 {"suggestions":[ 通常被截断不闭合，救的是数组里 depth 更深的建议对象）
+  const objects: string[] = [];
+  const stack: number[] = [];
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) {
+        esc = false;
+      } else if (c === '\\') {
+        esc = true;
+      } else if (c === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+    } else if (c === '{') {
+      stack.push(i);
+    } else if (c === '}') {
+      const s = stack.pop();
+      if (s !== undefined) {
+        objects.push(text.slice(s, i + 1));
+      }
+    }
+  }
+  const out: Suggestion[] = [];
+  for (const raw of objects) {
+    try {
+      const s = normalizeSuggestion(JSON.parse(raw));
+      if (s) {
+        out.push(s);
+      }
+    } catch {
+      // 半截/破损对象跳过——打捞只救完整的，不造半成品建议
+    }
+  }
+  return out;
 }
 
 export class Analyzer {
@@ -226,6 +282,7 @@ ${content}
       const { baseUrl, model } = getConfig();
       let answer = '';
       let reasoningAll = '';
+      let finishReason: string | undefined;
       // 工具循环：模型拿不准时可调只读工具取证，最多 3 轮；最后一轮收走工具，必须给出 JSON
       for (let step = 0; step <= MAX_TOOL_STEPS; step++) {
         const result = await chatCompletion({
@@ -234,11 +291,15 @@ ${content}
           model,
           messages,
           tools: step < MAX_TOOL_STEPS ? readOnlyToolDefinitions : undefined,
+          // 建议 JSON 结构大（5 条 × quote/fix/reflect），推理模型还有 reasoning 开销：
+          // 网关默认预算偏小会被截断（2026-12-19 实测），显式给足
+          maxTokens: 16384,
           signal: controller.signal,
         });
         if (controller.signal.aborted) {
           return null;
         }
+        finishReason = result.finishReason ?? finishReason;
         if (result.reasoning) {
           reasoningAll += `${result.reasoning}\n`;
         }
@@ -279,7 +340,20 @@ ${content}
       this.lastContent.set(docKey, full);
 
       const trimmed = answer.trim();
-      const parsed = trimmed ? parseSuggestions(trimmed) : [];
+      let parsed = trimmed ? parseSuggestions(trimmed) : [];
+      if (parsed === null) {
+        // 截断打捞：完整 JSON 被切（典型是 max_tokens 顶到头）时，救回已闭合的建议对象
+        const salvaged = salvageSuggestions(trimmed);
+        if (salvaged.length > 0) {
+          this.deps.onDebug?.('salvage', {
+            turnId: id,
+            recovered: salvaged.length,
+            finishReason,
+            summary: `salvage: recovered ${salvaged.length} suggestion(s) from truncated output (finish=${finishReason ?? '?'})`,
+          });
+          parsed = salvaged;
+        }
+      }
       if (parsed !== null) {
         // 内容锚落位（设计：suggestion-identity D2）：quote 校验通过=强锚，否则行号截取弱锚兜底
         let strong = 0, weak = 0, quoteRejected = 0;
@@ -306,6 +380,9 @@ ${content}
       } else if (/NO_ISSUES/i.test(trimmed)) {
         this.deps.onAnalysisEnd(id, relPath, doc.uri, [], null);
       } else {
+        // rawFallback：打捞也救不了。finishReason 随事件落盘——length=预算切（打捞已尽力/对象全没闭合），
+        // stop=模型自己停（格式没遵循），两者的修法不同，不记下来下次还是抓瞎
+        this.deps.onDebug?.('raw', { turnId: id, finishReason, summary: `raw fallback (finish=${finishReason ?? '?'})` });
         this.deps.onAnalysisEnd(id, relPath, doc.uri, [], trimmed);
       }
       return [];
