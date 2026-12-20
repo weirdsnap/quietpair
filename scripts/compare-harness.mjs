@@ -17,7 +17,8 @@
  *   node scripts/compare-harness.mjs <文件> [--groups B,C,D,A] [--runs 3]
  *       [--workspace <目录>] [--model deepseek-chat] [--base-url ...]
  *
- * key 解析：环境变量 OPENAI_API_KEY / DEEPSEEK_API_KEY / VS_AGENT_API_KEY → 仓库根 .env 同名变量。
+ * key 解析：环境变量 OPENAI_API_KEY / DEEPSEEK_API_KEY / VS_AGENT_API_KEY → 仓库根 .env 同名变量
+ *   → .env 里任何名字带 KEY/TOKEN 的非空变量（兜底，名字命中日志可见）。
  * 结果（含模型原文）追加到 research/experiments/token-compare/harness-results.jsonl（gitignore）。
  */
 import Module from 'node:module';
@@ -53,7 +54,7 @@ function parseArgs(argv) {
   return args;
 }
 
-// ---- key 解析（值不落日志）----
+// ---- key 解析（值不落日志；变量名落到日志方便确认命中了哪个）----
 function resolveApiKey() {
   for (const name of KEY_VARS) {
     if (process.env[name]?.trim()) return { key: process.env[name].trim(), src: `env:${name}` };
@@ -71,8 +72,23 @@ function resolveApiKey() {
     for (const name of KEY_VARS) {
       if (values[name]) return { key: values[name], src: `.env:${name}` };
     }
+    // 兜底：.env 里任何名字带 KEY/TOKEN 的非空变量（用户的变量名不一定在清单里）
+    const fallback = Object.keys(values).find((k) => /key|token/i.test(k) && values[k]);
+    if (fallback) return { key: values[fallback], src: `.env:${fallback}` };
   }
   return { key: null, src: null };
+}
+
+/** 列出 .env 里的变量名（只报名字不报值，排查 key 解析用） */
+function listEnvNames() {
+  const envPath = path.join(REPO_ROOT, '.env');
+  if (!fs.existsSync(envPath)) return '（.env 不存在）';
+  const names = [];
+  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+    const t = line.trim();
+    if (t && !t.startsWith('#') && t.includes('=')) names.push(t.slice(0, t.indexOf('=')).trim());
+  }
+  return names.length ? names.join(', ') : '（.env 里没有 KEY=VALUE 行）';
 }
 
 // ---- vscode 桩（只实现只读工具用到的面）----
@@ -171,7 +187,7 @@ async function main() {
 
   const { key, src } = resolveApiKey();
   if (!key) {
-    console.error('找不到 API key：export OPENAI_API_KEY（或 DEEPSEEK_API_KEY），或在 .env 配置同名变量');
+    console.error(`找不到 API key：export OPENAI_API_KEY（或 DEEPSEEK_API_KEY），或在 .env 配置任何名字带 KEY/TOKEN 的变量\n.env 里现有的变量名：${listEnvNames()}`);
     process.exit(1);
   }
   console.error(`key 来源：${src}（值不落日志）`);
