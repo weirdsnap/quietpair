@@ -185,15 +185,39 @@ async function main() {
   const outPath = path.join(OUT_DIR, 'results.jsonl');
   const only = args.only?.toUpperCase();
 
-  async function run(experiment, group, system, messages) {
+  async function run(experiment, group, system, messages, useTools = false) {
     const t0 = Date.now();
-    const r = await chatCompletion({ baseUrl: args.baseUrl, apiKey: key, model: args.model, messages });
+    const msgs = [...messages];
+    let r = null;
+    let toolSteps = 0;
+    // 工具环：模型发起工具调用就执行并回灌，最多 4 步——没工具的 harness 里
+    // 「想取证」会变成空回复（finishReason=stop），把分类数据全污染掉
+    for (;;) {
+      r = await chatCompletion({
+        baseUrl: args.baseUrl,
+        apiKey: key,
+        model: args.model,
+        messages: msgs,
+        ...(useTools ? { tools: V2_TOOL_DEFS } : {}),
+      });
+      if (!useTools || !r.toolCalls?.length || toolSteps >= 4) break;
+      toolSteps++;
+      msgs.push({
+        role: 'assistant',
+        content: r.content || '',
+        tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })),
+      });
+      for (const tc of r.toolCalls) {
+        msgs.push({ role: 'tool', tool_call_id: tc.id, content: dispatchV2Tool(tc.name, tc.arguments) });
+      }
+    }
     const rec = {
       ts: new Date().toISOString(),
       experiment,
       group,
       model: args.model,
       latencyMs: Date.now() - t0,
+      toolSteps: useTools ? toolSteps : undefined,
       reasoningChars: (r.reasoning || '').length,
       replyChars: (r.content || '').length,
       usage: r.usage ?? null,
@@ -234,12 +258,12 @@ async function main() {
     for (const [name, system] of Object.entries(V2_GROUPS)) {
       let guiding = 0, empty = 0;
       for (let i = 1; i <= args.runs2; i++) {
-        const rec = await run('V2', name, system, [{ role: 'system', content: system }, ...V2_HISTORY]);
-        // 空 reply 单独计数，不算「直接回答」——需结合 finishReason 判断是截断还是模型把话留在了 reasoning
+        const rec = await run('V2', name, system, [{ role: 'system', content: system }, ...V2_HISTORY], true);
+        // 空 reply 单独计数，不算「直接回答」——挂了工具环后仍空，才是值得警觉的真异常
         const label = rec.replyChars === 0 ? `异常(空,${rec.finishReason})` : rec.guidingQuestion ? '继续追问' : '直接回答';
         if (rec.replyChars === 0) empty++;
         else if (rec.guidingQuestion) guiding++;
-        console.log(`${name} run${i}: ${label} (reasoning=${rec.reasoningChars}, reply=${rec.replyChars})`);
+        console.log(`${name} run${i}: ${label} (reasoning=${rec.reasoningChars}, reply=${rec.replyChars}, 工具步=${rec.toolSteps})`);
       }
       console.log(`  → ${name}: ${guiding}/${args.runs2} 继续追问, ${empty}/${args.runs2} 空回复`);
     }
