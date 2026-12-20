@@ -4,6 +4,23 @@
   "description": "A pair-programming companion that watches, suggests, and lets you lead",
   "version": "0.0.1",
   "publisher": "herta",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/weirdsnap/quietpair.git"
+  },
+  "bugs": {
+    "url": "https://github.com/weirdsnap/quietpair/issues"
+  },
+  "homepage": "https://github.com/weirdsnap/quietpair",
+  "keywords": [
+    "pair programming",
+    "code review",
+    "ai companion",
+    "learning",
+    "deepseek"
+  ],
   "engines": {
     "vscode": "^1.95.0"
   },

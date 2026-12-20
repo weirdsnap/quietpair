@@ -1,0 +1,32 @@
+# 源码与源码映射（发布只带 out/ 编译产物）
+src/**
+**/*.map
+tsconfig.json
+
+# 测试与实验
+tests/**
+scripts/**
+research/**
+**/*.test.ts
+.vscode-test/**
+
+# 文档与工程文件（README.md / LICENSE / CHANGELOG.md 必须保留——marketplace 会展示）
+docs/**
+.vscode/**
+.github/**
+AGENTS.md
+CONTRIBUTING.md
+
+# 环境与杂项
+.env
+.gitignore
+.gitattributes
+node_modules/**/README.md
+.vs-agent/**
+.vscode-test.mjs
+vitest.config.mts
+smoke/**
+*.vsix
+
+# 开发依赖不打进 vsix（运行时零依赖，全靠 vscode API + fetch）
+node_modules/**
