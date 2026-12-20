@@ -182,3 +182,33 @@ describe('discuss 模式的工具上下文（2026-12-20 记忆权限修复）', 
     expect(ctx.requestApproval).toBeDefined();
   });
 });
+
+describe('守望上下文改拉取（2026-12-20 前缀缓存修复）', () => {
+  // 修复前：守望建议全量摘要逐轮注入 system prompt，它每次守望分析都变，
+  // 放在 prompt 中间打穿 DeepSeek 前缀缓存——以下整段对话历史全价重算
+  it('system prompt 是静态指针而非动态摘要；getSuggestions 全模式注入', async () => {
+    newLogger();
+    setConfig({ permissionMode: 'discuss' });
+    try {
+      const provider = makeProvider();
+      const prompt = await (
+        provider as unknown as { buildSystemPrompt(): Promise<string> }
+      ).buildSystemPrompt();
+      expect(prompt).toContain('get_suggestions');
+      expect(prompt).not.toContain('The companion (code watcher) recently raised');
+      // 内容是静态的：连续两次构建完全一致（前缀缓存友好的关键属性）
+      const prompt2 = await (
+        provider as unknown as { buildSystemPrompt(): Promise<string> }
+      ).buildSystemPrompt();
+      expect(prompt2).toBe(prompt);
+      // 拉取能力所有模式可用（discuss 也不例外——它是只读的）
+      const ctx = (
+        provider as unknown as { buildToolContext(): import('../../src/agent/tools').ToolContext }
+      ).buildToolContext();
+      expect(ctx.getSuggestions).toBeDefined();
+      expect(typeof ctx.getSuggestions!()).toBe('string');
+    } finally {
+      setConfig({});
+    }
+  });
+});

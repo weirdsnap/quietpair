@@ -8,6 +8,7 @@
 import * as vscode from 'vscode';
 import { ChatMessage, chatCompletion } from '../core/llm';
 import { runAgent, SYSTEM_PROMPT } from '../agent/agent';
+import { elideOldToolResults } from '../agent/elide';
 import { GUIDE_PROMPT, INIT_PROMPT, LEARNING_POSTURE } from '../agent/prompts';
 import type { ToolContext } from '../agent/tools';
 import { getConfig, getApiKey, promptForApiKey, API_KEY_SECRET, languageDirective, learningMode } from '../core/config';
@@ -23,7 +24,9 @@ import type { Telemetry } from '../core/telemetry';
 
 const HISTORY_KEY = 'vsAgent.history';
 const HISTORY_PERSIST_LIMIT = 150;
-const COMPACT_THRESHOLD_CHARS = 60000;
+// 默认 256k 字符 ≈ 70-90k tokens（deepseek-reasoner 上下文 128K 的 60-70% 水位）；
+// 旧值 60k 只有 ~20% 水位，且测的是含旧工具输出的幻影重量——一天压 6 次的根因
+const DEFAULT_COMPACT_THRESHOLD_CHARS = 256000;
 const COMPACT_KEEP_RECENT = 12;
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
@@ -279,13 +282,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     const memory = await memoryStore.read();
     prompt += `\n\n## 项目记忆（.vs-agent/memory.md）\n${memory.trim() ? memory : '（还没有记忆，对话中学到值得长期记住的事就用 update_memory 建立）'}`;
 
-    const summary = this.sharedContext.summarize();
-    if (summary) {
-      prompt += `
+    // 守望上下文改拉取（2026-12-20）：全量摘要曾逐轮注入这里，但它每次守望分析都变，
+    // 放在 system prompt 中间会打穿 DeepSeek 前缀缓存（缓存按前缀块命中，中间一变、
+    // 以下整段对话历史全价重算）。换成静态指针——这句话不变，前缀才稳；
+    // 模型需要时用 get_suggestions 工具拉最新列表（含「← 用户正在看这条」标记）
+    prompt += `
 
-The companion (code watcher) recently raised these suggestions. The user may refer to them as "刚才的建议"、"标红的那行" etc. — resolve such references using this list. The entry marked ← 用户正在看这条 is the one currently open in the user's panel: when the user asks a vague question like "什么意思" or "这条怎么办", assume they mean that entry:
-${summary}`;
-    }
+## 守望建议（按需拉取）
+代码守望可能已产生建议。用户提到「建议 / 标红 / 这条 / 刚才的提示」等模糊指代时，先用 get_suggestions 拉取最新列表再回答，别凭印象猜。`;
 
     // 权限模式写进 prompt：让模型别去调用注定被拒的工具，也给用户正确的预期
     const mode = this.permissionMode();
@@ -318,6 +322,8 @@ ${summary}`;
       requestAnalysis: (p) => this.onRequestAnalysis?.(p) ?? Promise.resolve('Analysis capability is not connected.'),
       // 选项卡在 discuss 模式下也可用——它就是讨论的一部分
       requestChoice: (q, o) => this.requestChoice(q, o),
+      // 守望建议拉取：只读，所有模式可用
+      getSuggestions: () => this.sharedContext.summarize(),
     };
     // memory 是 agent 自己的笔记本，不是用户的代码——所有模式都注入。
     // 压缩沉淀（compactNow）和「记住：」指令本来就无视权限模式直写 memory，
@@ -340,11 +346,17 @@ ${summary}`;
     return ctx;
   }
 
+  // 估算压缩阈值该看的「请求实际大小」：elide 后的副本——旧工具输出请求时根本
+  // 不发给模型，数它们是幻影重量（2026-12-20：60k 阈值被幻影触发，一天压 6 次）
   private estimateHistoryChars(): number {
-    return this.history.reduce(
+    return elideOldToolResults(this.history).reduce(
       (n, m) => n + (typeof m.content === 'string' ? m.content.length : 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0),
       0
     );
+  }
+
+  private compactThresholdChars(): number {
+    return vscode.workspace.getConfiguration('vsAgent').get<number>('compactThresholdChars', DEFAULT_COMPACT_THRESHOLD_CHARS);
   }
 
   // 压缩：历史太长时把旧轮次蒸馏成摘要，近期保持原文（对标 Claude Code 的 compaction）。
@@ -354,7 +366,7 @@ ${summary}`;
     if (this.history.length <= COMPACT_KEEP_RECENT + 2) {
       return false; // 消息太少，压了也没意义
     }
-    if (!force && this.estimateHistoryChars() < COMPACT_THRESHOLD_CHARS) {
+    if (!force && this.estimateHistoryChars() < this.compactThresholdChars()) {
       return false;
     }
     const old = this.history.slice(1, this.history.length - COMPACT_KEEP_RECENT);
@@ -367,9 +379,9 @@ ${summary}`;
       return false;
     }
     const serialized = old
-      .map((m) => `${m.role}: ${(typeof m.content === 'string' ? m.content : '').slice(0, 2000)}`)
+      .map((m) => `${m.role}: ${(typeof m.content === 'string' ? m.content : '').slice(0, 4000)}`)
       .join('\n\n')
-      .slice(0, 40000);
+      .slice(0, 100000);
     const memory = await memoryStore.read();
     try {
       const result = await chatCompletion({
@@ -381,8 +393,14 @@ ${summary}`;
           {
             role: 'user',
             content: `你是对话压缩器。处理以下 AI 结对编程对话，只输出一个 JSON（不要 markdown 围栏、不要解释）：
-{"summary": "<对话摘要：用户的真实意图与决定、AI 做过的操作与结果、未完成的事项、关键技术细节（文件名、方案名、结论）。要点列表，300 字以内>",
+{"summary": "<按下面的结构写，总篇幅 1500-2500 字>",
 "memory": [{"section": "<项目概况|偏好与约定|重要决策|进行中|禁区>", "entry": "<一句话条目>"}]}
+summary 的结构（每节都要，没有就写「无」）：
+## 用户目标：用户到底在做什么、想要什么（含言外之意）
+## 已做决定：定了什么、否决了什么及原因——这是最容易丢又最重要的部分
+## 代码与文件状态：哪些文件被看过/改过、当前状态、关键结论（带文件名和位置）
+## 待办与悬而未决：接下来要做什么、哪些问题还没答案
+## 关键细节：具体方案名、参数、报错、用户原话里的关键约束
 memory 只收值得长期记住的内容（项目约定、用户偏好、重要决策带日期、用户拒绝过的建议），琐碎的一次性信息不要收；不要和已有记忆重复；没有就给空数组。
 
 已有项目记忆：
@@ -428,6 +446,10 @@ ${serialized}`,
       this.logger.event('lifecycle', {
         summary: `history compacted: ${old.length} messages → summary, ${added} memory entries`,
         memoryAdded: added,
+        // 压缩全程落 transcript：摘要质量差以前无法复盘（输入斩头+0.5% 预算就是复盘时才发现的）
+        inputChars: serialized.length,
+        compactSummary: summary,
+        memoryEntries: additions,
       });
       this.post({
         type: 'note',

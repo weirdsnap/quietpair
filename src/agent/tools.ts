@@ -31,6 +31,8 @@ export interface ToolContext {
   requestAnalysis?(path?: string): Promise<string>;
   // ask_user 工具：弹出 A/B/C 选项卡 + 自定义输入，挂起等用户回答
   requestChoice?(question: string, options: ChoiceOption[]): Promise<string>;
+  // get_suggestions 工具：拉取守望建议的最新列表（推送改拉取，见 buildSystemPrompt 静态指针）
+  getSuggestions?(): string;
 }
 
 type ToolArgs = Record<string, any>;
@@ -290,6 +292,13 @@ function askUser(args: ToolArgs, ctx: ToolContext): Promise<string> | string {
   return ctx.requestChoice(String(args.question ?? ''), options);
 }
 
+function getSuggestions(_args: ToolArgs, ctx: ToolContext): string {
+  if (!ctx.getSuggestions) {
+    return '守望建议未接入（getSuggestions 未配置）。';
+  }
+  return ctx.getSuggestions() || '当前没有守望建议。';
+}
+
 function analyzeCode(args: ToolArgs, ctx: ToolContext): Promise<string> | string {
   return ctx.requestAnalysis
     ? ctx.requestAnalysis(typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined)
@@ -428,6 +437,18 @@ const TOOLS: ToolSpec[] = [
       },
     },
     execute: askUser,
+  },
+  {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'get_suggestions',
+        description: 'Fetch the latest code-watcher (companion) suggestions: structured L1/L2/L3 findings with file/line, including which one the user is currently viewing. Call this when the user refers to "建议/标红/这条/刚才的提示" instead of guessing.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    parallelSafe: true,
+    execute: getSuggestions,
   },
   {
     definition: {

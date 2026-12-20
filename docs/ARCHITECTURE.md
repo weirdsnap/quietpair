@@ -133,8 +133,12 @@ chatProvider.initProject → 选项卡（代码层确定性分支，不经 LLM�
 **聊天链路**（用户开口）：
 
 ```
-用户消息 → compactIfNeeded（超长蒸馏摘要 + 记忆沉淀进 memory.md）
-  → system prompt = 人设 + memory.md + 守望上下文
+用户消息 → compactIfNeeded（超长蒸馏摘要 + 记忆沉淀进 memory.md；
+    阈值默认 256k 字符且按 elide 后的请求副本测量——旧值 60k 测幻影重量，
+    一天压 6 次；摘要为结构化模板 1500-2500 字，输入不再斩头，压缩全程落 transcript）
+  → system prompt = 人设 + memory.md + 守望静态指针（守望建议全量摘要曾逐轮注入，
+    它每次分析都变、放在 prompt 中间会打穿前缀缓存；2026-12-20 改拉取：
+    模型用 get_suggestions 工具按需取最新列表）
   → runAgent 循环（工具调用 → 执行 → 回灌，write_file/run_command 先审批；
     连续的 read_file / list_files / get_active_editor 并发执行）
   → 每轮请求前 elideOldToolResults（microcompact：请求副本里旧轮次的超长工具输出

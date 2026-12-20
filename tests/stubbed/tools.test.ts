@@ -116,10 +116,10 @@ describe('groupToolCalls：连续纯读合并并发，其余串行', () => {
 });
 
 describe('注册表派生', () => {
-  it('8 个工具齐全', () => {
+  it('9 个工具齐全', () => {
     const all = toolDefinitions.map((t) => t.function.name);
-    expect(all).toHaveLength(8);
-    for (const n of ['read_file', 'write_file', 'list_files', 'run_command', 'get_active_editor', 'update_memory', 'ask_user', 'analyze_code']) {
+    expect(all).toHaveLength(9);
+    for (const n of ['read_file', 'write_file', 'list_files', 'run_command', 'get_active_editor', 'update_memory', 'ask_user', 'analyze_code', 'get_suggestions']) {
       expect(all).toContain(n);
     }
   });
@@ -132,6 +132,12 @@ describe('注册表派生', () => {
 describe('executeTool：权限守卫', () => {
   it('update_memory 无 memory 注入被拒绝', async () => {
     expect(await executeTool('update_memory', JSON.stringify({ content: 'x' }), {})).toContain('未接入');
+  });
+
+  it('get_suggestions 无注入被拒绝，空列表有兜底文案', async () => {
+    expect(await executeTool('get_suggestions', '{}', {})).toContain('未接入');
+    expect(await executeTool('get_suggestions', '{}', { getSuggestions: () => '' })).toContain('当前没有守望建议');
+    expect(await executeTool('get_suggestions', '{}', { getSuggestions: () => '- [L2] a.ts:10 问题' })).toContain('a.ts');
   });
 
   it('update_memory 注入后写入', async () => {

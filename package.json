@@ -100,6 +100,11 @@
           "default": true,
           "description": "Run allowlisted read-only shell commands without asking for approval (ls, cat, grep, git log/status/diff, etc.; pipelines and && chains allowed when every segment is allowlisted; no redirects/substitutions; paths must stay inside the workspace). Everything else still prompts."
         },
+        "vsAgent.compactThresholdChars": {
+          "type": "number",
+          "default": 256000,
+          "description": "Conversation size (in characters, measured after eliding old tool outputs) that triggers automatic history compaction. 256000 ≈ 70-90k tokens, ~60-70% of a 128K context window."
+        },
         "vsAgent.companion.debounceSeconds": {
           "type": "number",
           "default": 10,
