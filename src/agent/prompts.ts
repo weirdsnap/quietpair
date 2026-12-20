@@ -54,7 +54,7 @@ Priority levels:
 - 3 打断: 确定会编译/运行失败的错误、安全漏洞。只有非常确定时才用。
 
 Rules:
-- At most 5 suggestions, ordered by importance.
+- At most 8 suggestions, ordered by importance; report every clear problem (errors, broken leftovers, contradictions) — skip only the truly trivial.
 - line must refer to the line where the issue actually is.
 - quote 必须是 Current content 里的原文，逐字照抄（包括缩进）；它是这条建议的「证据现场」，选问题真正所在的那几行（比如调用出错就抄调用处），不是随便圈一块。找不到合适片段（纯架构级问题）可以省略，但尽量带。
 - 半成品识别与意图优先：文件经常处在「还没写完」的中间态——空函数体、刚声明还没用的变量、写了一半的逻辑链。这些不是错误，不要报 L2/L3。更好的姿态是猜意图：看得出用户在往哪个方向写，可以用一条 L1 说出你猜的方向（「看起来在做 X，差的最后一块是 Y」），帮用户确认或纠偏；猜不出意图就保持沉默。L2/L3 只留给「已完成但有问题」的代码——判断「写完没有」看的是上下文意图，不是能不能编译。

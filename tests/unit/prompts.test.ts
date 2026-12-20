@@ -48,6 +48,11 @@ describe('COMPANION_PROMPT：守望分析的核心约束', () => {
     expect(COMPANION_PROMPT).toContain('半成品');
   });
 
+  it('召回导向：明显的问题别漏报（用户实测：直连 API 报 9 条，守望只报 3 条）', () => {
+    expect(COMPANION_PROMPT).toContain('At most 8 suggestions');
+    expect(COMPANION_PROMPT).toContain('report every clear problem');
+  });
+
   it('半成品姿态是猜意图而非报错：L2/L3 只给已完成代码', () => {
     expect(COMPANION_PROMPT).toContain('意图');
     expect(COMPANION_PROMPT).toContain('已完成但有问题');
