@@ -882,6 +882,9 @@ ${serialized}`,
           this.post({
             type: 'interrupted',
             activity: this.lastActivity || 'Composing reply',
+            // 转向还是停止：队列里还有排队的消息 = 用户插话转向，标记要落在被打断的
+            // 轮次尾部（用户气泡之前），不能渲染成终态「Stopped」卡（2026-12-20 实测误读）
+            steer: this.sendQueue.pendingCount > 0,
           });
         },
         onError: (message) => {

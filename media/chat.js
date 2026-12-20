@@ -1062,8 +1062,23 @@
       case 'interrupted': {
         finishReasoning();
         finishToolGroup();
-        const entry = buildSuggestionCard('⏹ Stopped');
-        entry.body.textContent = '(was ' + (msg.activity || 'composing reply') + ') — go ahead, I am listening.';
+        if (msg.steer) {
+          // 转向：用户插话打断，新一轮马上开始。标记属于被打断的那一轮，
+          // 必须插到最后一个用户气泡之前——渲染在气泡后面会被读成「你的消息把它停了」
+          const note = document.createElement('div');
+          note.className = 'msg steer-note';
+          note.textContent = '⤼ Interrupted (was ' + (msg.activity || 'composing reply') + ') — continuing with your message below';
+          const userBubbles = messages.querySelectorAll('.msg.user');
+          const lastUser = userBubbles[userBubbles.length - 1];
+          if (lastUser) {
+            messages.insertBefore(note, lastUser);
+          } else {
+            messages.appendChild(note);
+          }
+        } else {
+          const entry = buildSuggestionCard('⏹ Stopped');
+          entry.body.textContent = '(was ' + (msg.activity || 'composing reply') + ') — nothing is running anymore.';
+        }
         scrollToBottom();
         endAssistant();
         break;

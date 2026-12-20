@@ -278,3 +278,62 @@ describe('压缩止血（2026-12-20：阈值幻影重量 + 摘要 0.5% 预算）
     setConfig({});
   });
 });
+
+describe('打断 UI：转向 vs 停止（2026-12-20 位置问题修复）', () => {
+  // 修复前：转向和停止共用同一张「⏹ Stopped」卡，且渲染在用户新消息之后，
+  // 用户以为 agent 被终止了。修复后 interrupted 消息带 steer 标志（队列非空=转向），
+  // 前端按标志分流：转向=被打断轮次尾部的小灰字（用户气泡之前），停止=终态卡。
+  function attachView(provider: ChatViewProvider): { type: string; steer?: boolean }[] {
+    const posted: { type: string; steer?: boolean }[] = [];
+    (provider as unknown as { view: unknown }).view = {
+      webview: { postMessage: (m: { type: string; steer?: boolean }) => posted.push(m) },
+    };
+    return posted;
+  }
+  const send = (provider: ChatViewProvider, text: string) =>
+    (provider as unknown as { handleMessage(m: unknown): Promise<void> }).handleMessage({ type: 'send', text });
+
+  it('运行中插话 → interrupted 带 steer=true；按 ■ 停止 → steer=false', async () => {
+    newLogger();
+    setConfig({});
+    // 第一次调用挂起直到被打断；第二次（插话内容）直接答完
+    let calls = 0;
+    mockCompletion.mockReset();
+    mockCompletion.mockImplementation(({ signal }) => {
+      calls++;
+      if (calls === 1) {
+        return new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+      }
+      return Promise.resolve({ content: '按新指令继续', toolCalls: [], usage: undefined } as never);
+    });
+
+    const provider = makeProvider();
+    const posted = attachView(provider);
+    await send(provider, '帮我看看这个断言');
+    await vi.waitFor(() => expect(mockCompletion).toHaveBeenCalledTimes(1));
+    await send(provider, '简单点'); // 插话：入队 → interrupt 当前轮
+
+    await vi.waitFor(() => expect(posted.some((m) => m.type === 'interrupted')).toBe(true));
+    const steerMsg = posted.find((m) => m.type === 'interrupted');
+    expect(steerMsg?.steer).toBe(true); // 队列里还有「简单点」——是转向不是停止
+    await vi.waitFor(() => expect(posted.some((m) => m.type === 'done')).toBe(true));
+
+    // 场景二：真·停止（空输入按 ■）——队列空，steer=false
+    calls = 0;
+    mockCompletion.mockClear();
+    mockCompletion.mockImplementation(({ signal }) => {
+      calls++;
+      return new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    });
+    await send(provider, '再来一轮');
+    await vi.waitFor(() => expect(mockCompletion).toHaveBeenCalledTimes(1));
+    posted.length = 0;
+    await (provider as unknown as { handleMessage(m: unknown): Promise<void> }).handleMessage({ type: 'stop' });
+    await vi.waitFor(() => expect(posted.some((m) => m.type === 'interrupted')).toBe(true));
+    expect(posted.find((m) => m.type === 'interrupted')?.steer).toBe(false);
+  });
+});
