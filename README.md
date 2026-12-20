@@ -136,7 +136,7 @@ vs_agent/
   | `update_memory` | 更新项目记忆文件 | 否 |
   | `write_file` | 写文件（完整覆盖） | 是 |
   | `run_command` | 在工作区根目录跑 shell 命令；白名单内的只读命令免审批直跑（ls/cat/grep/rg/find/git log·status·diff 等；管道和 && 链中每段都过白名单才放行；参数路径限工作区内；无重定向/命令替换），可用 `vsAgent.autoRunReadonlyCommands` 关掉 | 视命令而定 |
-- **权限模式**（设置页或 `vsAgent.permissionMode`）：伙伴默认是顾问，动手是例外——`discuss` 只讨论：写文件/跑命令/写记忆全部被工具层直接拒绝（连弹窗都不出）；`ask`（默认）写操作逐次弹 Approve/Reject；`yolo` 写操作预授权自动通过（每次自动批准都会记入 transcript 可审计）
+- **权限模式**（设置页或 `vsAgent.permissionMode`）：伙伴默认是顾问，动手是例外——`discuss` 只讨论：写文件/跑命令被工具层直接拒绝（连弹窗都不出），但 `update_memory` 不受限（记忆是伙伴自己的笔记本，不是用户的代码）；`ask`（默认）写操作逐次弹 Approve/Reject；`yolo` 写操作预授权自动通过（每次自动批准都会记入 transcript 可审计）
 - **安全**：危险操作在聊天面板弹出 Approve / Reject 按钮，拒绝后结果会反馈给模型；文件路径被限制在工作区内；单次任务最多 20 步工具调用。连续的纯读工具调用（`read_file` / `list_files` / `get_active_editor`）会并行执行加速探索；写类和交互类工具（审批、选项卡）保持串行
 
 ## 记忆体系（单会话 + 项目持久记忆 + 压缩）

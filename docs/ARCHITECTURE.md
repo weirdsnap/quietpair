@@ -198,7 +198,7 @@ onDidSaveTextDocument（工作区外文件直接不进管道）
 - **上下文按需取证，而非固定注入**：守望分析固定只带当前文件 + 项目记忆 + 本地活动轨迹（零 token），是否需要看其他文件由模型自己决定（只读工具，≤3 轮）——对齐「跟 tab 补全拉开差距」的定位：判断基于项目全局视野，但不浪费 token
 - **分层观测**：第一层活动缓冲区（本地，零成本，连续）→ 第二层保存分诊（轻量模型，保存时判断值不值得叫醒，输出仅 YES/NO）→ 第三层深度分析（主模型，低频 300s 冷却，带着活动轨迹开口）。便宜层替昂贵层站岗，深度层只在有价值的时刻被叫醒
 - **SecretStorage 存 key**：settings.json 明文且会同步，密钥不落配置文件
-- **危险操作必审批**：write_file / run_command 弹 Approve/Reject，拒绝结果反馈给模型；审批/记忆/分析回调都经 ToolContext 由装配层注入，上下文缺哪个能力，对应工具直接拒绝执行（默认安全）。权限三档（`vsAgent.permissionMode`）：`discuss` 只讨论（写工具全禁，连弹窗都不出）/ `ask`（默认，逐次审批）/ `yolo`（预授权自动通过，逐笔记 transcript）。run_command 例外：白名单内的只读命令免审批直跑——复合命令按 `|` `;` `&&` `||` 切段逐段过白名单，重定向/命令替换/后台执行整条拒，参数路径限工作区内（绝对路径/`~`/`..` 一律拒），find/git/sort 的写参数（`-delete`/`--output`/`sort -o` 等）单独拉黑；`git branch`/`git tag` 是默认写的命令，改用白名单式——只放行裸列举与纯列举 flag（`-l`/`-v`/`--show-current` 等），创建/删除/移动一律升级审批；可用 `vsAgent.autoRunReadonlyCommands` 关闭。定位是「减少弹窗的便利层」，不是安全边界
+- **危险操作必审批**：write_file / run_command 弹 Approve/Reject，拒绝结果反馈给模型；审批/记忆/分析回调都经 ToolContext 由装配层注入，上下文缺哪个能力，对应工具直接拒绝执行（默认安全）。权限三档（`vsAgent.permissionMode`）：`discuss` 只讨论（write_file / run_command 全禁，连弹窗都不出；update_memory 除外——记忆是 agent 自己的笔记本，所有模式可写，压缩沉淀和「记住：」指令本来就无视权限模式）/ `ask`（默认，逐次审批）/ `yolo`（预授权自动通过，逐笔记 transcript）。run_command 例外：白名单内的只读命令免审批直跑——复合命令按 `|` `;` `&&` `||` 切段逐段过白名单，重定向/命令替换/后台执行整条拒，参数路径限工作区内（绝对路径/`~`/`..` 一律拒），find/git/sort 的写参数（`-delete`/`--output`/`sort -o` 等）单独拉黑；`git branch`/`git tag` 是默认写的命令，改用白名单式——只放行裸列举与纯列举 flag（`-l`/`-v`/`--show-current` 等），创建/删除/移动一律升级审批；可用 `vsAgent.autoRunReadonlyCommands` 关闭。定位是「减少弹窗的便利层」，不是安全边界
 - **存在即打断**：不做意图分类，用户发消息 = 打断当前任务
 
 ## 长期方向（占位，未实现）

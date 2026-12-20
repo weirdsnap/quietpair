@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { setWorkspaceRoot, setWarningResponse } from '../vscode-stub';
+import { setWorkspaceRoot, setWarningResponse, setConfig } from '../vscode-stub';
 import type { ChatMessage } from '../../src/core/llm';
 
 vi.mock('../../src/core/llm', () => ({
@@ -143,5 +143,42 @@ describe('stopRun 兜底了结挂起交互（P3-1）', () => {
     provider.stopRun();
 
     await expect(p).resolves.toBe(false);
+  });
+});
+
+describe('discuss 模式的工具上下文（2026-12-20 记忆权限修复）', () => {
+  // 修复前：discuss 模式不注入 memory，agent 写自己的笔记本被拒，
+  // 只能回用户「记忆文件我没有写权限，这一条需要你自己改」
+  it('discuss 模式：memory 注入（笔记本可写），requestApproval 不注入（写文件/跑命令仍拒）', async () => {
+    newLogger();
+    setConfig({ permissionMode: 'discuss' });
+    try {
+      const provider = makeProvider();
+      const ctx = (
+        provider as unknown as { buildToolContext(): import('../../src/agent/tools').ToolContext }
+      ).buildToolContext();
+      expect(ctx.memory).toBeDefined();
+      expect(ctx.requestApproval).toBeUndefined();
+      // 端到端：discuss 模式下 update_memory 真的写得进去
+      const { executeTool } = await import('../../src/agent/tools');
+      const r = await executeTool('update_memory', JSON.stringify({ content: '# 测试记忆' }), ctx);
+      expect(r).toContain('已更新');
+      // 对照：write_file 仍然被拒
+      const w = await executeTool('write_file', JSON.stringify({ path: 'x.txt', content: 'y' }), ctx);
+      expect(w).toContain('not allowed');
+    } finally {
+      setConfig({});
+    }
+  });
+
+  it('ask 模式（默认）：memory 和 requestApproval 都注入', () => {
+    newLogger();
+    setConfig({});
+    const provider = makeProvider();
+    const ctx = (
+      provider as unknown as { buildToolContext(): import('../../src/agent/tools').ToolContext }
+    ).buildToolContext();
+    expect(ctx.memory).toBeDefined();
+    expect(ctx.requestApproval).toBeDefined();
   });
 });

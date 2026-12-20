@@ -64,9 +64,10 @@ function resolveApiKey() {
     const values = {};
     for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
       const t = line.trim();
-      if (t && !t.startsWith('#') && t.includes('=')) {
-        const idx = t.indexOf('=');
-        values[t.slice(0, idx).trim()] = t.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
+      // 兼容 KEY=value / KEY: value / KEY value 三种写法（值里的 :// 不受影响——先匹配键名）
+      const m = t.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*(.+)$/);
+      if (t && !t.startsWith('#') && m) {
+        values[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
       }
     }
     for (const name of KEY_VARS) {
@@ -79,16 +80,23 @@ function resolveApiKey() {
   return { key: null, src: null };
 }
 
-/** 列出 .env 里的变量名（只报名字不报值，排查 key 解析用） */
+/** 列出 .env 里的变量名（只报名字不报值，排查 key 解析用）；没有合法行时报每行的形状（长度/有无=号），不碰内容 */
 function listEnvNames() {
   const envPath = path.join(REPO_ROOT, '.env');
   if (!fs.existsSync(envPath)) return '（.env 不存在）';
   const names = [];
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+  const shapes = [];
+  fs.readFileSync(envPath, 'utf8').split('\n').forEach((line, i) => {
     const t = line.trim();
-    if (t && !t.startsWith('#') && t.includes('=')) names.push(t.slice(0, t.indexOf('=')).trim());
-  }
-  return names.length ? names.join(', ') : '（.env 里没有 KEY=VALUE 行）';
+    if (!t || t.startsWith('#')) return;
+    if (t.includes('=')) {
+      names.push(t.slice(0, t.indexOf('=')).trim());
+    } else {
+      shapes.push(`第${i + 1}行: ${t.length} 字符、无 = 号、以 "${t.slice(0, 3)}…" 开头`);
+    }
+  });
+  if (names.length) return names.join(', ');
+  return shapes.length ? `（没有 KEY=VALUE 行）${shapes.join('；')}` : '（空文件或全注释）';
 }
 
 // ---- vscode 桩（只实现只读工具用到的面）----

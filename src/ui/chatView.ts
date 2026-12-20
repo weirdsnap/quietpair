@@ -290,7 +290,7 @@ ${summary}`;
     // 权限模式写进 prompt：让模型别去调用注定被拒的工具，也给用户正确的预期
     const mode = this.permissionMode();
     if (mode === 'discuss') {
-      prompt += `\n\n## 当前权限：只读讨论\n你没有 write_file / run_command / update_memory 的权限（调了也会被直接拒绝）。这一轮只做讨论、分析和给方案，把动手留给用户。`;
+      prompt += `\n\n## 当前权限：只读讨论\n你没有 write_file / run_command 的权限（调了也会被直接拒绝）。这一轮只做讨论、分析和给方案，把动手留给用户。update_memory 不受此限——那是你自己的笔记本，值得长期记住的东西随时写。`;
     } else if (mode === 'yolo') {
       prompt += `\n\n## 当前权限：写操作已预授权\n写文件、跑命令不再逐次弹窗，但原则不变：用户明确要求时才动手。`;
     }
@@ -319,10 +319,13 @@ ${summary}`;
       // 选项卡在 discuss 模式下也可用——它就是讨论的一部分
       requestChoice: (q, o) => this.requestChoice(q, o),
     };
-    if (mode === 'discuss') {
-      return ctx; // 不注入 memory / requestApproval：写文件、跑命令、写记忆全部被工具层拒绝
-    }
+    // memory 是 agent 自己的笔记本，不是用户的代码——所有模式都注入。
+    // 压缩沉淀（compactNow）和「记住：」指令本来就无视权限模式直写 memory，
+    // 独独挡住 update_memory 是拦错了对象（2026-12-20 用户实测：agent 说「记忆我没写权限，你自己改」）
     ctx.memory = memoryStore;
+    if (mode === 'discuss') {
+      return ctx; // 不注入 requestApproval：写文件、跑命令被工具层拒绝（连弹窗都不会出）
+    }
     ctx.requestApproval =
       mode === 'yolo'
         ? (action, detail) => {
