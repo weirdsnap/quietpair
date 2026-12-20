@@ -212,3 +212,69 @@ describe('守望上下文改拉取（2026-12-20 前缀缓存修复）', () => {
     }
   });
 });
+
+describe('压缩止血（2026-12-20：阈值幻影重量 + 摘要 0.5% 预算）', () => {
+  type CompactHost = {
+    compactIfNeeded(u: string, k: string, m: string): Promise<boolean>;
+    history: ChatMessage[];
+  };
+  const seedWithBigOldToolOutput = (provider: ChatViewProvider): void => {
+    // raw 远超 256k，但大头是「最后一个 user 之前」的旧工具输出——elide 后只剩占位符
+    const history: ChatMessage[] = [{ role: 'system', content: 'sys' }];
+    history.push({ role: 'user', content: '读一下那个大文件' });
+    history.push({ role: 'assistant', content: '好的', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] as never });
+    history.push({ role: 'tool', content: 'x'.repeat(300_000), tool_call_id: 'c1' } as never);
+    for (let i = 0; i < 12; i++) {
+      history.push({ role: i % 2 ? 'assistant' : 'user', content: `短消息 ${i}` });
+    }
+    (provider as unknown as CompactHost).history = history;
+  };
+
+  it('阈值按 elide 后测量：300k 旧工具输出不触发压缩（修复前按原始大小会误触发）', async () => {
+    newLogger();
+    setConfig({});
+    mockCompletion.mockReset();
+    const provider = makeProvider();
+    seedWithBigOldToolOutput(provider);
+    const compacted = await (provider as unknown as CompactHost).compactIfNeeded('u', 'k', 'm');
+    expect(compacted).toBe(false);
+    expect(mockCompletion).not.toHaveBeenCalled(); // 没修的话这里会发起一次真实压缩调用
+  });
+
+  it('配置项生效 + 结构化摘要模板 + 压缩全程落 transcript', async () => {
+    newLogger();
+    setConfig({ compactThresholdChars: 50 }); // 极小阈值：短历史也触发
+    mockCompletion.mockReset();
+    mockCompletion.mockResolvedValue({
+      content: '{"summary":"## 用户目标\\n测试摘要","memory":[{"section":"禁区","entry":"别动 x"}]}',
+      toolCalls: [],
+      usage: undefined,
+    } as never);
+    const events: Record<string, unknown>[] = [];
+    const origEvent = logger.event.bind(logger);
+    logger.event = ((kind: string, data: Record<string, unknown>) => {
+      events.push(data);
+      return origEvent(kind as never, data);
+    }) as never;
+
+    const provider = makeProvider();
+    seedLongHistory(provider);
+    const compacted = await (provider as unknown as CompactHost).compactIfNeeded('u', 'k', 'm');
+    expect(compacted).toBe(true);
+    // 摘要进了 history
+    const history = (provider as unknown as CompactHost).history;
+    expect(String(history[1].content)).toContain(SUMMARY_PREFIX);
+    expect(String(history[1].content)).toContain('测试摘要');
+    // 摘要器收到的是结构化模板（修复前是「300 字以内」）
+    const sentMessages = mockCompletion.mock.calls[0][0].messages as { content: string }[];
+    expect(sentMessages[0].content).toContain('已做决定');
+    expect(sentMessages[0].content).toContain('1500-2500 字');
+    expect(sentMessages[0].content).not.toContain('300 字以内');
+    // 压缩全程落 transcript：摘要原文 + 沉淀条目可查（修复前只记条数，质量无法复盘）
+    const compactEvent = events.find((e) => String(e.summary ?? '').includes('compacted'));
+    expect(compactEvent?.compactSummary).toContain('测试摘要');
+    expect(JSON.stringify(compactEvent?.memoryEntries)).toContain('别动 x');
+    expect(compactEvent?.inputChars).toBeGreaterThan(0);
+    setConfig({});
+  });
+});

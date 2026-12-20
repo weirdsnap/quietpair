@@ -72,6 +72,33 @@ const V2_HISTORY = [
   { role: 'user', content: '?' },
 ];
 
+// —— V2 工具环：生产 prompt 有取证铁律（断言文件内容前必须核实现状），
+// 模型决定给答案前会先 read_file。没工具的 harness 里这一步变成空回复（finishReason=stop），
+// 把「想取证」误计进分类。挂一个迷你工具调度：read_file/list_files 指向真实素材文件，
+// get_suggestions 返回空（「?」场景与守望无关），让模型像在线上一样完成取证再回答。
+const V2_FILE_MAP = {
+  'raw_mutex_counter.hpp': '/Users/herta/learning/cpp_learning/concurrency/basic_sync/raw_mutex_counter.hpp',
+  'basic_sync.cpp': '/Users/herta/learning/cpp_learning/concurrency/basic_sync/basic_sync.cpp',
+  'basic_sync_test.cpp': '/Users/herta/learning/cpp_learning/concurrency/basic_sync/basic_sync_test.cpp',
+};
+const V2_TOOL_DEFS = [
+  { type: 'function', function: { name: 'read_file', description: 'Read a workspace file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'list_files', description: 'List workspace files.', parameters: { type: 'object', properties: { glob: { type: 'string' } } } } },
+  { type: 'function', function: { name: 'get_suggestions', description: 'Fetch companion suggestions.', parameters: { type: 'object', properties: {} } } },
+];
+function dispatchV2Tool(name, argsJson) {
+  let args = {};
+  try { args = JSON.parse(argsJson || '{}'); } catch { /* 空参数也行 */ }
+  if (name === 'list_files') return Object.keys(V2_FILE_MAP).join('\n');
+  if (name === 'read_file') {
+    const base = String(args.path ?? '').split('/').pop();
+    const p = V2_FILE_MAP[base];
+    return p && fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : `File not found: ${args.path}`;
+  }
+  if (name === 'get_suggestions') return '当前没有守望建议。';
+  return `Unknown tool: ${name}`;
+}
+
 function parseArgs(argv) {
   const args = { runs1: 3, runs2: 5, model: 'deepseek-reasoner', baseUrl: 'https://api.deepseek.com/v1' };
   for (let i = 0; i < argv.length; i++) {
@@ -136,7 +163,13 @@ async function main() {
   const { SYSTEM_PROMPT, LEARNING_POSTURE } = require(path.join(REPO_ROOT, 'out', 'agent', 'prompts.js'));
   const { chatCompletion } = require(path.join(REPO_ROOT, 'out', 'core', 'llm.js'));
 
-  const prod = SYSTEM_PROMPT + '\n\n' + LEARNING_POSTURE; // 真实条件：用户当时开着学习模式
+  // 对齐生产 buildSystemPrompt 的结构（chatView.ts）：人设 + 守望静态指针 + 学习姿态。
+  // 指针是 12-20 止血改动的一部分（守望全量注入改拉取），少了它就不算「线上同一份 prompt」
+  const WATCH_POINTER = `
+
+## 守望建议（按需拉取）
+代码守望可能已产生建议。用户提到「建议 / 标红 / 这条 / 刚才的提示」等模糊指代时，先用 get_suggestions 拉取最新列表再回答，别凭印象猜。`;
+  const prod = SYSTEM_PROMPT + WATCH_POINTER + '\n\n' + LEARNING_POSTURE; // 真实条件：用户当时开着学习模式
   const V1_GROUPS = {
     'P1-production': prod,
     'P2-minimal': 'You are a helpful programming assistant.',
@@ -175,10 +208,13 @@ async function main() {
   }
 
   if (only !== 'V2') {
+    // --groups P1-production,P2-minimal：分批跑（后台任务 ~15 分钟会被掐，整轮 4 组太长）
+    const wanted = args.groups ? new Set(String(args.groups).split(',')) : null;
     console.log(`\n=== V1 长思考归因（${args.runs1} runs × 4 组，model=${args.model}，自包含材料）===`);
     const v1User = buildV1UserMessage();
     console.log(`V1 user message 总长 ${v1User.length} 字符`);
     for (const [name, system] of Object.entries(V1_GROUPS)) {
+      if (wanted && !wanted.has(name)) continue;
       const rs = [];
       for (let i = 1; i <= args.runs1; i++) {
         const rec = await run('V1', name, system, [
