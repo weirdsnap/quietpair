@@ -137,6 +137,9 @@ chatProvider.initProject → 选项卡（代码层确定性分支，不经 LLM�
   → system prompt = 人设 + memory.md + 守望上下文
   → runAgent 循环（工具调用 → 执行 → 回灌，write_file/run_command 先审批；
     连续的 read_file / list_files / get_active_editor 并发执行）
+  → 每轮请求前 elideOldToolResults（microcompact：请求副本里旧轮次的超长工具输出
+    换成占位，当前轮次的保留；history 本体不动——既省 token 又抽掉「凭过期内容
+    断言文件现状」的旧证据）
   → 结束 → 若有 write_file → companion.reviewFiles 复审 → 结果推回面板
 ```
 

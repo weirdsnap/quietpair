@@ -8,6 +8,7 @@
  */
 import { ChatMessage, TokenUsage, ToolCall, chatCompletion } from '../core/llm';
 import { toolDefinitions, executeTool, groupToolCalls, ToolContext } from './tools';
+import { elideOldToolResults } from './elide';
 
 export { SYSTEM_PROMPT } from './prompts';
 
@@ -61,7 +62,8 @@ export async function runAgent(
         baseUrl: deps.baseUrl,
         apiKey: deps.apiKey,
         model: deps.model,
-        messages: history,
+        // 请求副本省略旧轮次的超长工具输出（microcompact）；history 本体不动
+        messages: elideOldToolResults(history),
         tools: toolDefinitions,
         onToken: events.onToken,
         onReasoning: events.onReasoning,
