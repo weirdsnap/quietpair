@@ -401,6 +401,8 @@ ${serialized}`,
         source: 'compact',
         prompt: result.usage?.promptTokens,
         completion: result.usage?.completionTokens,
+        cacheHit: result.usage?.cacheHitTokens,
+        cacheMiss: result.usage?.cacheMissTokens,
         summary: `usage compact: ${result.usage?.totalTokens ?? '?'} tokens`,
       });
       const match = content.match(/\{[\s\S]*\}/);
@@ -868,6 +870,8 @@ ${serialized}`,
             source: 'chat',
             prompt: u.promptTokens,
             completion: u.completionTokens,
+            cacheHit: u.cacheHitTokens,
+            cacheMiss: u.cacheMissTokens,
             summary: `usage chat: ${u.totalTokens} tokens (in ${u.promptTokens} / out ${u.completionTokens})`,
           });
         },

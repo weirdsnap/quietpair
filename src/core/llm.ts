@@ -19,6 +19,10 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  // DeepSeek 磁盘上下文缓存（默认开启，前缀命中价约 1/10）：命中/未命中的 prompt tokens。
+  // 前缀稳定性直接决定命中率——microcompact 是纯函数变换，同一历史前缀 → 同一请求前缀，兼容
+  cacheHitTokens?: number;
+  cacheMissTokens?: number;
 }
 
 export interface ChatMessage {
@@ -88,10 +92,14 @@ export function parseSseLine(line: string): string | null {
 export function applyChunk(chunk: any, acc: SseAccumulator, handlers: SseHandlers): void {
   // usage chunk：最后一个包，choices 为空、只带 token 统计
   if (chunk?.usage && typeof chunk.usage.total_tokens === 'number') {
+    const hit = chunk.usage.prompt_cache_hit_tokens;
+    const miss = chunk.usage.prompt_cache_miss_tokens;
     acc.usage = {
       promptTokens: chunk.usage.prompt_tokens ?? 0,
       completionTokens: chunk.usage.completion_tokens ?? 0,
       totalTokens: chunk.usage.total_tokens,
+      cacheHitTokens: typeof hit === 'number' ? hit : undefined,
+      cacheMissTokens: typeof miss === 'number' ? miss : undefined,
     };
   }
   const delta = chunk?.choices?.[0]?.delta;

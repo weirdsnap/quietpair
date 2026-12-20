@@ -105,6 +105,21 @@ describe('applyChunk：增量累积', () => {
     expect(acc.usage?.totalTokens).toBe(3);
     expect(acc.content).toBe('');
   });
+
+  it('DeepSeek 缓存字段透传（prompt_cache_hit/miss_tokens），不带时为 undefined', () => {
+    const acc = freshAcc();
+    applyChunk({
+      choices: [],
+      usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105, prompt_cache_hit_tokens: 80, prompt_cache_miss_tokens: 20 },
+    }, acc, {});
+    expect(acc.usage?.cacheHitTokens).toBe(80);
+    expect(acc.usage?.cacheMissTokens).toBe(20);
+
+    const acc2 = freshAcc();
+    applyChunk({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } }, acc2, {});
+    expect(acc2.usage?.cacheHitTokens).toBeUndefined();
+    expect(acc2.usage?.cacheMissTokens).toBeUndefined();
+  });
 });
 
 describe('chatCompletion：流收尾边界', () => {

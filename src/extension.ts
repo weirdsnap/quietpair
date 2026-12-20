@@ -136,6 +136,8 @@ export function activate(context: vscode.ExtensionContext) {
         source: 'companion',
         prompt: u.promptTokens,
         completion: u.completionTokens,
+        cacheHit: u.cacheHitTokens,
+        cacheMiss: u.cacheMissTokens,
         summary: `usage companion: ${u.totalTokens} tokens (in ${u.promptTokens} / out ${u.completionTokens})`,
       });
     },
@@ -185,6 +187,8 @@ export function activate(context: vscode.ExtensionContext) {
           source: 'companion',
           prompt: result.usage.promptTokens,
           completion: result.usage.completionTokens,
+          cacheHit: result.usage.cacheHitTokens,
+          cacheMiss: result.usage.cacheMissTokens,
           summary: `usage deepen: ${result.usage.totalTokens} tokens`,
         });
       }

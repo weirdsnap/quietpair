@@ -71,6 +71,7 @@ def analyze(sessions):
     viewed = 0
     feedback = collections.Counter()  # (rating, targetKind) → n
     chat_call_tokens = []
+    cache = [0, 0, 0]  # [hit, miss, 有缓存字段的调用数]——DeepSeek 磁盘上下文缓存命中率
 
     for day, events in sessions:
         used = [False] * len(events)
@@ -95,6 +96,10 @@ def analyze(sessions):
                     agg[0] += p
                     agg[1] += c
                     agg[2] += 1
+                if isinstance(e.get('cacheHit'), int) or isinstance(e.get('cacheMiss'), int):
+                    cache[0] += e.get('cacheHit', 0)
+                    cache[1] += e.get('cacheMiss', 0)
+                    cache[2] += 1
                 if src == 'chat':
                     chat_call_tokens.append(p + c)
             elif kind == 'companion' and e.get('phase') == 'decision':
@@ -141,6 +146,7 @@ def analyze(sessions):
         'stale_events': stale_events,
         'viewed': viewed,
         'feedback': feedback,
+        'cache': cache,
     }
 
 
@@ -166,6 +172,14 @@ def render(data, sessions, logs_dir):
         w(f'| {src} | {n} | {p:,} | {c:,} | {p + c:,} | {pct(p + c, tp + tc)} |')
     w(f'| **总计** | **{tn}** | **{tp:,}** | **{tc:,}** | **{tp + tc:,}** | 100% |')
     w('')
+
+    hit, miss, n_cached = data['cache']
+    if n_cached:
+        w('## 前缀缓存（DeepSeek Context Caching，命中价约 1/10）')
+        w('')
+        w(f'- 带缓存字段的调用 {n_cached} 次；命中 {hit:,} / 未命中 {miss:,} prompt tokens，'
+          f'**命中率 {hit * 100 // max(1, hit + miss)}%**')
+        w('')
 
     w('## 按天')
     w('')
