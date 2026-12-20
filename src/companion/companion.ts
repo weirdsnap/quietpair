@@ -92,6 +92,7 @@ export class Companion implements vscode.Disposable {
         isEnabled: () => this.isEnabled(),
         onDebug: callbacks.onDebug ? (event, data) => callbacks.onDebug!(event, data) : undefined,
         onUsage: callbacks.onUsage ? (usage) => callbacks.onUsage!(usage) : undefined,
+        onNotice: (message) => callbacks.onNotice(message),
         nextTurnId: () => this.nextWatchId(),
       },
       this.analyzer,
@@ -260,7 +261,12 @@ export class Companion implements vscode.Disposable {
       return;
     }
     this.retryCount = 0;
-    await this.analyzer.analyze(editor.document, `Analyzing ${vscode.workspace.asRelativePath(editor.document.uri)}…`, undefined, { turnId });
+    // 自动守望启用重复抑制（12-19 实测同一未修问题跨 6 轮换措辞重复上报）；
+    // 复审/手动 Analyze 走各自调用点，不受此限
+    await this.analyzer.analyze(editor.document, `Analyzing ${vscode.workspace.asRelativePath(editor.document.uri)}…`, undefined, {
+      turnId,
+      suppressDuplicates: true,
+    });
   }
 
   // 聊天 Agent 写完文件后的复审：跳过语义闸门，直接分析被修改的文件。

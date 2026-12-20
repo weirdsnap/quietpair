@@ -23,6 +23,7 @@ import { Suggestion, SuggestionLevel } from './annotations';
 import { ActivityTracker } from './activity';
 import { LineDiff, lineDiff } from '../core/lineDiff';
 import { buildAnchor } from '../core/anchor';
+import { filterDuplicates } from './dupFilter';
 
 const MAX_CONTEXT_CHARS = 40000;
 const MAX_DIAGNOSTICS = 20;
@@ -136,6 +137,10 @@ export class Analyzer {
   // 上次分析版本的全文快照（配合 lineDiff 给复审 prompt 提供变更集线索——
   // Critique 式 diff 对齐的资产，见 docs/design/suggestion-identity.md「已有工作对照」）
   private lastContent = new Map<string, string>();
+  // 上轮完整建议（含被抑制的）——重复抑制的比对基线与 prompt 注入材料（dupFilter.ts）
+  private lastSuggestions = new Map<string, Suggestion[]>();
+  // 每文件的逃逸计数表（dupKey → 连续被压轮数）
+  private dupStreak = new Map<string, Map<string, number>>();
   private lastAnalysisAt = 0;
   private controller: AbortController | undefined;
   // 真正在跑 LLM 分析（单飞语义下，手动入口应拦重击而不是 abort 重跑白烧 token）
@@ -178,6 +183,16 @@ export class Analyzer {
     return this.cooldownMs() - (Date.now() - this.lastAnalysisAt);
   }
 
+  /** 距上次真正发起深度分析的秒数（分诊的硬地板与 prompt 上下文用） */
+  secondsSinceLastAnalysis(): number {
+    return this.lastAnalysisAt === 0 ? Number.POSITIVE_INFINITY : (Date.now() - this.lastAnalysisAt) / 1000;
+  }
+
+  /** 该文件上轮分析产出的未解决建议数（分诊 prompt 上下文） */
+  openSuggestionCount(doc: vscode.TextDocument): number {
+    return this.lastSuggestions.get(doc.uri.toString())?.length ?? 0;
+  }
+
   private hash(text: string): number {
     let h = 5381;
     for (let i = 0; i < text.length; i++) {
@@ -196,7 +211,7 @@ export class Analyzer {
     doc: vscode.TextDocument,
     label: string,
     extraNote?: string,
-    opts?: { bypassCooldown?: boolean; force?: boolean; turnId?: string },
+    opts?: { bypassCooldown?: boolean; force?: boolean; turnId?: string; suppressDuplicates?: boolean },
   ): Promise<Suggestion[] | null> {
     const turnId = opts?.turnId;
     const full = doc.getText();
@@ -250,7 +265,18 @@ export class Analyzer {
       ? `\nRecent editing activity (the user's work context; may reveal cross-file issues like a changed signature with stale callers — but only report issues visible in the current file):\n${recentActivity}\n`
       : '';
 
+    // 重复抑制（自动守望）：上轮建议标题注入 prompt，让模型用语义判断「这是同一个问题」——
+    // 字符串匹配抓不到措辞漂移（实测同一问题 5 轮 5 种说法），模型自己能
+    const prevForPrompt = opts?.suppressDuplicates ? this.lastSuggestions.get(docKey) : undefined;
+    const prevText = prevForPrompt?.length
+      ? `\nPreviously reported for this file (the user has already seen these; do NOT report the same issue again unless the relevant code got materially worse — rewording an old finding is still a repeat):\n${prevForPrompt
+          .slice(0, 8)
+          .map((s) => `- [L${s.level}] ${s.title}${s.line ? ` (was line ${s.line})` : ''}`)
+          .join('\n')}\nIf everything you find is a repeat, reply NO_ISSUES.\n`
+      : '';
+
     const userMessage = `${extraNote ? `${extraNote}\n\n` : ''}File: ${relPath} (${doc.languageId}, ${doc.lineCount} lines)
+${prevText}
 ${activityText}
 Diagnostics:
 ${diagnostics || '(none)'}
@@ -375,9 +401,31 @@ ${content}
           quoteRejected,
           summary: `anchors: ${strong} strong / ${weak} weak / ${parsed.length - strong - weak} none (quote rejected: ${quoteRejected})`,
         });
-        this.deps.onAnalysisEnd(id, relPath, doc.uri, parsed, null);
-        return parsed;
+        // 重复抑制兜底（自动守望）：prompt 注入是主防线，这里是语义防线漏网时的硬过滤。
+        // 比对基线始终是上轮完整结果（含被压的），逃逸计数随过滤原地更新
+        let out = parsed;
+        if (opts?.suppressDuplicates) {
+          const streak = this.dupStreak.get(docKey) ?? new Map<string, number>();
+          this.dupStreak.set(docKey, streak);
+          const r = filterDuplicates(this.lastSuggestions.get(docKey), parsed, streak);
+          if (r.suppressed.length > 0 || r.escaped.length > 0) {
+            this.deps.onDebug?.('dup', {
+              turnId: id,
+              suppressed: r.suppressed.map((s) => s.title.slice(0, 40)),
+              escaped: r.escaped.map((s) => s.title.slice(0, 40)),
+              kept: r.kept.length,
+              summary: `dup-filter: ${r.suppressed.length} suppressed, ${r.escaped.length} escaped, ${r.kept.length} kept`,
+            });
+          }
+          out = r.kept;
+        }
+        this.lastSuggestions.set(docKey, parsed);
+        this.deps.onAnalysisEnd(id, relPath, doc.uri, out, null);
+        return out;
       } else if (/NO_ISSUES/i.test(trimmed)) {
+        // 模型确认没有问题了：上轮建议全部失效（修复或不再适用），比对基线清零
+        this.lastSuggestions.set(docKey, []);
+        this.dupStreak.get(docKey)?.clear();
         this.deps.onAnalysisEnd(id, relPath, doc.uri, [], null);
       } else {
         // rawFallback：打捞也救不了。finishReason 随事件落盘——length=预算切（打捞已尽力/对象全没闭合），

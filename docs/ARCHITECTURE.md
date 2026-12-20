@@ -105,9 +105,11 @@ onDidChangeTextDocument
   → classifyDelay（删除/粘贴/语句边界 3s；普通打字 10s）
   → 语义闸门（括号配对 + 光标边界，不完备则重试 ≤3 次）
   → 哈希去重 → 冷却闸门（距上次分析 <300s 则推迟到冷却结束，复审/分诊叫醒除外）
-  → LLM（COMPANION_PROMPT + 项目记忆 + 活动轨迹（activity.ts 本地统计），
-    模型可自主调 read_file / list_files 取证，≤3 轮后必须产出 JSON）
+  → LLM（COMPANION_PROMPT + 项目记忆 + 活动轨迹（activity.ts 本地统计）
+    + 上轮建议清单注入（别重复报），模型可自主调 read_file / list_files 取证，≤3 轮后必须产出 JSON）
   → parseSuggestions
+  → 重复抑制兜底（dupFilter.ts：同级+同代码片段锚判同问题，连续被压 3 轮放行一次；
+    仅自动守望/分诊叫醒路径，复审与手动 Analyze 不过滤）
   → annotations.set（编辑器标注 + 问题面板）
   → sharedContext.add（共享上下文）
   → 面板卡片；L3 额外弹通知 + 自动展开详情
@@ -164,10 +166,12 @@ Agent write_file → companion.reviewFiles（绕过冷却，只报与本次改�
 **保存分诊链路**（第二层叫醒第三层）：
 
 ```
-onDidSaveTextDocument
+onDidSaveTextDocument（工作区外文件直接不进管道）
   → 有实质变化？（哈希对比，没变跳过）→ 分诊限频 30s
-  → 轻量分诊调用（可用 vsAgent.triageModel 指定便宜模型，输出仅 YES/NO）
-  → YES → analyzer.analyze（绕过冷却）
+  → 叫醒硬地板（距上次深度分析 <120s 直接不问——12-19 实测 wake 率 71% 的治理）
+  → 轻量分诊调用（可用 vsAgent.triageModel 指定便宜模型，输出仅 YES/NO；
+    推理模型跑分诊且未配 triageModel 时会话内一次性提示省钱配置）
+  → YES → analyzer.analyze（绕过冷却，带重复抑制）
   → NO / 出错 → 静默
 ```
 
