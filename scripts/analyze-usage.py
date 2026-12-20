@@ -70,6 +70,7 @@ def analyze(sessions):
     stale_events = 0
     viewed = 0
     feedback = collections.Counter()  # (rating, targetKind) → n
+    feedback_detail = []              # 完整反馈事件，供逐条复盘
     chat_call_tokens = []
     cache = [0, 0, 0]  # [hit, miss, 有缓存字段的调用数]——DeepSeek 磁盘上下文缓存命中率
 
@@ -118,6 +119,8 @@ def analyze(sessions):
                     m = re.match(r'metric: feedback (\S+) \[(\w+)\]', s)
                     if m:
                         feedback[(m.group(1), m.group(2))] += 1
+                if e.get('name') == 'feedback':
+                    feedback_detail.append(e)
 
     # 未被分析轮认领的 companion usage = triage 分诊 + deepen 深化
     triage = []
@@ -146,6 +149,7 @@ def analyze(sessions):
         'stale_events': stale_events,
         'viewed': viewed,
         'feedback': feedback,
+        'feedback_detail': feedback_detail,
         'cache': cache,
     }
 
@@ -250,6 +254,27 @@ def render(data, sessions, logs_dir):
         w(f'- 主动反馈：' + '，'.join(f'{r}/{k} ×{n}' for (r, k), n in sorted(fb.items())))
     w(f'- stale 事件 {data["stale_events"]} 次（⚠️ 埋点有重复噪音，只看量级，见 KNOWN_ISSUES）')
     w('')
+
+    # 反馈明细：👎 是用户明示的「值得研究」标注，逐条列出供复盘
+    detail = data['feedback_detail']
+    if detail:
+        icon = {'up': '👍', 'down': '👎', 'note': '📝', 'cancel': '↩️'}
+        w('## 反馈明细')
+        w('')
+        for e in sorted(detail, key=lambda x: x.get('ts', '')):
+            ts = e.get('ts', '')
+            try:
+                local = datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone()
+                ts = local.strftime('%m-%d %H:%M')
+            except ValueError:
+                pass
+            rating = icon.get(e.get('rating', '?'), e.get('rating', '?'))
+            kind = e.get('targetKind', '?')
+            loc = f" `{e['file']}`" if e.get('file') else ''
+            note = f" **{e['note']}** —" if e.get('note') else ''
+            excerpt = ' '.join((e.get('excerpt') or '').split())[:80]
+            w(f'- {ts} {rating} [{kind}]{loc}{note} {excerpt}')
+        w('')
     return '\n'.join(out)
 
 
