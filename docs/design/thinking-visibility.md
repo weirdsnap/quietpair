@@ -52,6 +52,21 @@ microcompact 的 elide 按设计生效：02:38 / 02:42 两段思考里，模型�
 
 ### 方案 A：思考持久化 + 历史回放（界面展开 think 的完整形态）
 
+**业界先例**（2026-12-20 调研，全部活跃维护中的产品）：
+
+- **Claude Code**：extended-thinking 渲染为内联可折叠块（推理摘要+步骤/工具标签），
+  且会话 transcript 是权威数据源，重开界面后从持久化会话重建投影——思考块随历史恢复
+  （[issue #64903](https://github.com/anthropics/claude-code/issues/64903)、claurst 复刻文档）；
+- **Dify**：思考可见性覆盖三个面——chat 里的可折叠 thinking 面板、workflow debug 的
+  `reasoning_content` 字段、CLI 的 `--think`（[changelog](https://dify.ai/ko/changelog)）；
+- **UCP Playground**：「reasoning blocks display as collapsible sections in session replay
+  and live chat，推理模型自动启用」——**回放持久化正是主流做法**，不是我们的发明；
+- 成本侧提醒：Anthropic 被曝思考块为空也照计 reasoning tokens
+  （[Gokhshtein 2026-08](https://gokhshtein.com/news/2026-08-14-anthropic-charges-for-claudes-reasoning-tokens-even-when)）——
+  持久化思考对「它到底有没有在想/想歪没」的追责有实际金钱意义。
+
+**实现要点**：
+
 - chatView 在 reasoning 完成/打断时（现有 flush 点）把文本存入
   `reasoningLog: { turnId, text, aborted? }[]`，随 history 一起持久化到 workspaceState
 - replay 时按序穿插到对应 assistant 气泡前，渲染为折叠的「Thought process」块
@@ -103,13 +118,17 @@ prompt 补退出条款，候选措辞：
 
 1. **范围**：本轮只做 A+C+D（我的推荐），还是连 B 一起做？
 2. **回放默认状态**：历史思考块默认折叠（和流式行为一致）还是默认展开？
-   我倾向折叠——思考是备查材料，不该喧宾夺主
+   我倾向折叠——思考是备查材料，不该喧宾夺主；
+   业界也全是默认折叠（Claude Code / Dify / UCP 均如此，见方案 A 调研）
 3. **存储上限**：50 段 / 单段 20k 字符的 cap 是否合适？
    （今天一个重度测试日 = 41 段 ≈ 200KB，50 段对重度日刚好）
 4. **打断的思考**：aborted 的半截思考也回放吗？我倾向回放并标注
    「(interrupted)」——半截思考恰恰是「被打断时它在干嘛」的唯一证据
 5. **占位文案微调**：elide 占位加一句「工具调用次数不限」（治 02:42 的「只能读一次」误解）——
    顺手做还是单独评？
+
+（方案 C 已从本文档独立出去：docs/design/learning-guidance.md——含实验验证、
+与研究依据（帮助阶梯/脚手架坍塌）的关系、进 LEARNING_POSTURE 的最终措辞。）
 
 ## 四、实验验证（2026-12-20，scripts/prompt-verify.mjs 直打 API）
 
