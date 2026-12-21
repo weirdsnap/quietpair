@@ -26,6 +26,12 @@ describe('SYSTEM_PROMPT：伙伴人设的核心约束', () => {
   it('维护项目记忆', () => {
     expect(SYSTEM_PROMPT).toContain('update_memory');
   });
+
+  it('无指令粘贴先扫「做到一半」的痕迹并开头回应（P7 意图信号盲视，实验实证 8/8 vs 1/8）', () => {
+    expect(SYSTEM_PROMPT).toContain('做到一半');
+    expect(SYSTEM_PROMPT).toContain('先直接回应这个位置');
+    expect(SYSTEM_PROMPT).toContain('开头就给这一格的填法');
+  });
 });
 
 describe('COMPANION_PROMPT：守望分析的核心约束', () => {
