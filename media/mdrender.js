@@ -17,13 +17,22 @@
   }
 
   function renderInline(escaped) {
-    // 先按行内代码切段：代码段内不做链接/加粗替换。链接一次扫描两种形态——
+    // 先按行内代码切段：代码段内不做链接/加粗替换。行内代码支持 N 个反引号
+    // （内容可含 <N 个反引号，CommonMark 口径）——模型引用围栏写法（```` ```cpp ````）是常态。
+    // split 产线：文本、反引号、内容 三段一循环。链接一次扫描两种形态——
     // markdown 链接优先匹配（它的 URL 随之被整体消费），裸 URL 不会匹配进已生成的标签里
     return escaped
-      .split(/(`[^`\n]+`)/g)
+      .split(/(?<!`)(`+)(?!`)((?:(?!\1)[^\n])*)(?<!`)\1(?!`)/g)
       .map(function (seg, i) {
-        if (i % 2 === 1) {
-          return '<code>' + seg.slice(1, -1) + '</code>';
+        if (i % 3 === 1) {
+          return ''; // 反引号定界符不输出，与内容段合并成 <code>
+        }
+        if (i % 3 === 2) {
+          // CommonMark：内容首尾各一个空格且非全空格时剥掉一层
+          if (seg.length > 1 && seg.charAt(0) === ' ' && seg.charAt(seg.length - 1) === ' ' && seg.trim() !== '') {
+            seg = seg.slice(1, -1);
+          }
+          return '<code>' + seg + '</code>';
         }
         return seg
           .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<()"'`]+)/g, function (m, text, mdUrl, bareUrl) {

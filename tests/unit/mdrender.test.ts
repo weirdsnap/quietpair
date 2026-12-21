@@ -40,6 +40,17 @@ describe('renderInline', () => {
     );
   });
 
+  it('多反引号行内代码（模型引用围栏写法的常态，12-21「内容可以，但是markdown」）', () => {
+    expect(MdRender.renderInline('文件里是 ```` ```cpp ```` 后紧跟空行')).toBe(
+      '文件里是 <code>```cpp</code> 后紧跟空行'
+    );
+    expect(MdRender.renderInline('写成 ``a`b`` 就行')).toBe('写成 <code>a`b</code> 就行');
+  });
+
+  it('未配对的多反引号降级为普通文本，不吞字', () => {
+    expect(MdRender.renderInline('只有 ```` 没有配对')).toBe('只有 ```` 没有配对');
+  });
+
   it('markdown 链接与裸 URL 相邻不互相污染', () => {
     expect(MdRender.renderInline('[a](https://a.com) then https://b.com')).toBe(
       '<a href="https://a.com" target="_blank" rel="noreferrer">a</a> then ' +
