@@ -384,12 +384,15 @@ export class Companion implements vscode.Disposable {
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath));
       const rel = vscode.workspace.asRelativePath(doc.uri);
       // 内容锚搜索：打出时的片段现在还找得到吗（文件内移动免费——文本没变就能找到，行号漂移免疫）
+      // 命中档位要留住：normalized 命中 = 文本变了（哪怕只是空白），闸门据此拒绝确定性 untouched
       let anchorFound: boolean | undefined;
       let anchorSpanStarts: number[] | undefined;
+      let anchorTier: 'exact' | 'normalized' | undefined;
       if (s.anchor) {
         const m = findQuote(doc.getText(), s.anchor.quote);
         anchorFound = m !== null;
         anchorSpanStarts = m?.lines;
+        anchorTier = m?.tier;
       }
       // 无 shownAt 打戳（理论上的老建议）→ 按 0 算：一切追踪到的编辑都算「之后」，最保守
       const since = s.shownAt ?? 0;
@@ -401,7 +404,7 @@ export class Companion implements vscode.Disposable {
         fileChanged: this.analyzer.hasUnanalyzedChanges(doc),
         otherEdited,
         relatedEdited,
-        anchor: s.anchor ? { strength: s.anchor.strength, found: anchorFound === true } : undefined,
+        anchor: s.anchor ? { strength: s.anchor.strength, found: anchorFound === true, tier: anchorTier } : undefined,
       });
       if (gate === 'unchanged') {
         return { status: 'unchanged' };
@@ -428,6 +431,9 @@ export class Companion implements vscode.Disposable {
       if (s.anchor?.strength === 'strong') {
         anchorNote = anchorFound
           ? `\nThe original evidence code is still present, starting at line(s) ${(anchorSpanStarts ?? []).join(', ')}:\n"""\n${s.anchor.quote}\n"""\n` +
+            (anchorTier === 'normalized'
+              ? `Note: it now matches only after trimming line edges — the whitespace/indentation HAS changed; if the issue was about formatting/indentation, this may well be the fix. `
+              : '') +
             `The fix may have landed in a related file instead — verify the CLAIM (read_file the edited files), not just this snippet.`
           : `\nThe original evidence code is GONE from the current content. It was:\n"""\n${s.anchor.quote}\n"""\n` +
             `The user either fixed it or rewrote that part. Judge from the current content whether the ISSUE itself is resolved; do not report it again if it is gone.`;

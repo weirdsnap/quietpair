@@ -60,6 +60,11 @@
 
 ## 已修复存档
 
+### 2026-12-21　缩进类修复被证据锚失明：「改好了」被判「没修到点上」（12-21 17:10 用户「你确定？」）
+- **原问题**：建议「这两个大括号缩进错位了」带强锚；用户修复缩进（只改行首空白）后点「✓ 改好了」，闸门却确定性地判 untouched——「🎯 Your edit did not touch the evidence, the issue almost certainly still stands」。根因链：锚匹配有 exact/normalized 双档，normalized 档逐行 trim（设计初衷是容忍模型引用时重排缩进）；缩进类问题的修复恰恰只改空白——exact 落空、normalized 命中 → 锚「存活」→ 闸门放行确定性 untouched。**对只改空白的修复，normalized 档系统性失明**。
+- **修复**：闸门收窄——untouched 只认 exact 档逐字节命中；仅 normalized 命中（文本变了，哪怕只是空白）一律落 LLM 复审，且复审 prompt 补一句「空白已变，若问题本身是格式/缩进类，这可能就是修复」。confirmGate/companion 改动，confirmVerdict 路径不动。
+- **门禁**：`tests/unit/confirmGate.test.ts` 判定表加 C6 档位条件——R3 两行补 `tier: 'exact'`，新增 R4「仅 normalized 命中 → review」「档位缺失 → review」（不改闸门时这两行必红）；设计文档 suggestion-identity.md D4 判定树同步收窄。
+
 ### 2026-12-21　面板隐藏后选项卡/审批卡永久丢失：扩展端干等（12-21 定位，原 🔴 P1）
 - **原问题**：选项卡/审批卡挂起等待时，用户收起面板或切到其他侧栏视图 → webview 被销毁（未设 retainContextWhenHidden）→ 重新打开时 history 回放只恢复 user/assistant/note 文本，卡片不回放 → 扩展端 pendingChoices 仍挂着一个永远点不到的卡，agent 无限期干等；用户视角「ask_user 我都没看到选项」。
 - **修复**：`src/extension.ts` 注册 webview 加 `retainContextWhenHidden: true`（方案 a；补发卡片方案 b 不需要了——webview 常驻后不存在重建丢卡路径）。
