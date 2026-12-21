@@ -230,6 +230,28 @@ body {
   overflow-wrap: anywhere; /* 无空格长串（URL/哈希）也能断行 */
 }
 
+/* agent 状态行：悬在输入框上方、不受消息滚动影响——agent 在等什么，用户一瞥即知
+  （12-21「卡了好久不知道发生什么事」：其实是 ask_user 卡片等选择 9 分钟，无任何状态可见） */
+#agent-status {
+  font-size: 11px;
+  opacity: 0.75;
+  padding: 3px 10px;
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#agent-status.waiting {
+  opacity: 1;
+  font-style: normal;
+  color: var(--vscode-editorWarning-foreground, #cca700);
+  animation: status-pulse 1.6s ease-in-out infinite;
+}
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
 /* 工具条目的运行中状态：齿轮旋转，状态不只靠颜色/emoji 辨认 */
 .tool-icon.running {
   display: inline-block;

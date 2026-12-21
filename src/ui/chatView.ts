@@ -1037,6 +1037,7 @@ ${serialized}`,
     <div id="activity-list"></div>
   </div>
   <div id="messages"></div>
+  <div id="agent-status" class="hidden"></div>
   <div id="quote-chip" class="hidden"></div>
   <div id="composer">
     <textarea id="input" rows="3" placeholder="Ask the agent… (Enter to send, Shift+Enter for newline)"></textarea>

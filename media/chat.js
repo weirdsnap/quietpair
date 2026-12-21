@@ -135,6 +135,23 @@
     ta.remove();
   }
 
+  // ---- 状态行（悬在输入框上方，不受滚动影响）----
+  // agent 在等什么必须一眼可见：等选择/等审批是「该用户动了」，用呼吸灯强调；
+  // 思考/回复/调工具是「agent 在干活」，小灰字即可。waiting=true 解锁呼吸样式。
+  const agentStatus = document.getElementById('agent-status');
+  function setStatus(text, waiting) {
+    if (!agentStatus) return;
+    if (!text) {
+      agentStatus.textContent = '';
+      agentStatus.classList.add('hidden');
+      agentStatus.classList.remove('waiting');
+      return;
+    }
+    agentStatus.textContent = text;
+    agentStatus.classList.remove('hidden');
+    agentStatus.classList.toggle('waiting', !!waiting);
+  }
+
   // ---- 消息流 ----
 
   function removeEmptyHint() {
@@ -365,6 +382,7 @@
 
     function respond(approved) {
       vscode.postMessage({ type: 'approve', id: id, approved: approved });
+      setStatus('');
       actions.remove();
       title.textContent = (approved ? '✓ Approved · ' : '✕ Rejected · ') + action;
       div.classList.add(approved ? 'approved' : 'rejected');
@@ -399,6 +417,7 @@
 
     function respond(answer) {
       vscode.postMessage({ type: 'choiceAnswer', id: id, answer: answer });
+      setStatus('');
       actions.remove();
       custom.remove();
       const picked = document.createElement('div');
@@ -1019,6 +1038,7 @@
     switch (msg.type) {
       case 'token':
         finishToolGroup(); // 助手开口说话 = 上一段工具活动结束
+        setStatus('Composing reply…');
         if (!currentAssistant) {
           currentAssistant = addBubble('assistant', '');
           currentAssistant.dataset.raw = '';
@@ -1027,6 +1047,7 @@
         scheduleAssistantRender();
         break;
       case 'reasoning':
+        setStatus('Thinking…');
         if (!currentReasoning) {
           currentReasoning = addReasoningBlock();
         }
@@ -1035,6 +1056,7 @@
         break;
       case 'toolStart':
         finishReasoning();
+        setStatus('Calling ' + msg.name + '…');
         addToolEvent(msg.name, msg.args, false);
         endAssistant();
         break;
@@ -1045,23 +1067,27 @@
       case 'confirm':
         finishReasoning();
         finishToolGroup();
+        setStatus('⏸ Waiting for your approval (card above)…', true);
         addConfirmBubble(msg.id, msg.action, msg.detail);
         endAssistant();
         break;
       case 'choice':
         finishReasoning();
         finishToolGroup();
+        setStatus('⏸ Waiting for your choice (card above)…', true);
         addChoiceBubble(msg.id, msg.question, msg.options || []);
         endAssistant();
         break;
       case 'done':
         finishReasoning();
         finishToolGroup();
+        setStatus('');
         endAssistant();
         break;
       case 'interrupted': {
         finishReasoning();
         finishToolGroup();
+        setStatus('');
         if (msg.steer) {
           // 转向：用户插话打断，新一轮马上开始。标记属于被打断的那一轮，
           // 必须插到最后一个用户气泡之前——渲染在气泡后面会被读成「你的消息把它停了」
@@ -1086,10 +1112,14 @@
       case 'error':
         finishReasoning();
         finishToolGroup();
+        setStatus('');
         addBubble('error', msg.message);
         endAssistant();
         break;
       case 'busy':
+        // busy 只包 runAgent（chatView.ts:845/914），companion 走 companionState 不经过这里。
+        // 发送→首个 token 的间隙只有 busy 可见，先用 Working… 填上，随后被 Thinking/工具状态覆盖
+        setStatus(msg.busy ? 'Working…' : '');
         setBusy(msg.busy);
         break;
       case 'suggestionStart':
@@ -1213,6 +1243,7 @@
       }
       case 'cleared':
         finishToolGroup();
+        setStatus('');
         showEmptyHint();
         setBusy(false);
         break;
