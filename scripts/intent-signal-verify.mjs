@@ -119,7 +119,17 @@ async function main() {
 代码守望可能已产生建议。用户提到「建议 / 标红 / 这条 / 刚才的提示」等模糊指代时，先用 get_suggestions 拉取最新列表再回答，别凭印象猜。`;
   const prod = SYSTEM_PROMPT + WATCH_POINTER;
 
+  // A0：修复前基线。V2 条款已进 SYSTEM_PROMPT（17c8638），用它的都是「修复后」；
+  // 这里把该条款从编译产物里剥掉，还原修复前的线上 prompt。
+  const stripStart = SYSTEM_PROMPT.indexOf('\n- 用户贴了内容但没说要干什么时');
+  const stripEnd = SYSTEM_PROMPT.indexOf('8/8 vs 1/8）');
+  const prodPreFix =
+    stripStart >= 0 && stripEnd > stripStart
+      ? SYSTEM_PROMPT.slice(0, stripStart) + SYSTEM_PROMPT.slice(stripEnd + '8/8 vs 1/8）'.length) + WATCH_POINTER
+      : (console.error('警告：没剥到 V2 条款，A0 组等于修复后 prompt'), prod);
+
   const GROUPS = {
+    'A0-prefix': prodPreFix,
     'A-prod': prod,
     'A-prod-learning': prod + '\n\n' + LEARNING_POSTURE,
     'B-prod-P7': prod + P7_CLAUSE,
@@ -161,7 +171,7 @@ async function main() {
           { role: 'user', content: USER_PASTE },
         ]);
         reply = r.content || '';
-        rec = { usage: r.usage ?? null, finishReason: r.finishReason ?? null };
+        rec = { usage: r.usage ?? null, finishReason: r.finishReason ?? null, reasoningChars: (r.reasoning || '').length, reasoning: r.reasoning || '' };
       } catch (e) {
         reply = '';
         rec = { error: String(e).slice(0, 200) };
