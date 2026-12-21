@@ -153,16 +153,37 @@ describe('mdrender 安全不变量', () => {
 });
 
 describe('splitFences 守恒不变量', () => {
-  it('P8: 代码块数 = 输入中 ``` 出现次数的一半（向上取整：未闭合的尾围栏也开一个块）', () => {
-    // 显式注入 ``` 让围栏配对成为常态（纯随机文本几乎撞不出围栏）
+  it('P8a: 行内 ``` 永不开代码块（围栏必须在行首；12-21 围栏事故的旧实现根源）', () => {
+    // 旧实现 split('```') 奇偶切换，行内 ``` 会错误开块。只放行无反引号的行，
+    // 保证输入里唯一的反引号出现在行内位置
+    const arbInline = fc
+      .array(fc.string({ maxLength: 10 }).filter((s) => !s.includes('`') && !s.includes('\n')), {
+        minLength: 1,
+        maxLength: 10,
+      })
+      .map((ls) => ls.join('\n') + '\n行内 ```code``` 引用');
+    fc.assert(
+      fc.property(arbInline, (text) => {
+        return MdRender.splitFences(text).every((s) => s.type === 'text');
+      })
+    );
+  });
+
+  it('P8b: 代码块数 ≤ 行首围栏行数（每个代码块必须有行首开围栏；未闭合也开一个）', () => {
     const arbFenced = fc
-      .array(fc.oneof(fc.string({ maxLength: 10 }), fc.constant('```')), { minLength: 0, maxLength: 12 })
+      .array(
+        fc.oneof(
+          fc.string({ maxLength: 10 }).filter((s) => !s.includes('\n')),
+          fc.constantFrom('```', '````', '`````', '```ts', 'text ``` inline')
+        ),
+        { minLength: 0, maxLength: 12 }
+      )
       .map((parts) => parts.join('\n'));
     fc.assert(
       fc.property(arbFenced, (text) => {
-        const fenceCount = (text.match(/```/g) ?? []).length;
+        const lineFences = text.split('\n').filter((l) => /^( {0,3})`{3,}[^`]*$/.test(l)).length;
         const codeBlocks = MdRender.splitFences(text).filter((s) => s.type === 'code').length;
-        return codeBlocks === Math.ceil(fenceCount / 2);
+        return codeBlocks <= lineFences;
       })
     );
   });

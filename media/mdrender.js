@@ -62,24 +62,49 @@
     });
   }
 
-  // 代码围栏分段：``` 奇偶切换；奇数段=代码（首行语言标记剥离、末尾换行剥离），偶数段=文本
+  // 代码围栏分段（行级解析，CommonMark 口径）：围栏是「行首（可缩进 ≤3 空格）的 3+ 反引号」，
+  // 闭围栏长度须 ≥ 开围栏且不带 info——4/5 层围栏、嵌套围栏（外层更长）才能正确切分；
+  // 行内的 ``` 不是围栏。未闭合的开围栏把后续全部行当代码（流式中途的常态）。
+  // 分段边界沿用旧约定：开围栏前的换行属前文本段，闭围栏后的换行属后文本段。
   function splitFences(text) {
-    const parts = text.split('```');
+    const RE_FENCE = /^( {0,3})(`{3,})([^`]*)$/;
+    const lines = text.split('\n');
     const out = [];
-    parts.forEach(function (part, i) {
-      if (i % 2 === 1) {
-        let code = part;
-        const nl = part.indexOf('\n');
-        if (nl === 0) {
-          code = part.slice(1); // 围栏标记后紧跟的换行属于语法，不属于内容
-        } else if (nl > 0 && nl <= 20 && !part.slice(0, nl).includes(' ')) {
-          code = part.slice(nl + 1); // 首行是语言标记
-        }
-        out.push({ type: 'code', content: code.replace(/\n$/, '') });
-      } else if (part.length > 0) {
-        out.push({ type: 'text', content: part });
+    let textLines = [];
+    let textLeadNl = false; // 紧跟闭围栏的文本段以换行开头
+    let code = null; // { fenceLen, lines }
+    function flushText(trailingNl) {
+      if (textLines.length === 0) {
+        textLeadNl = false;
+        return;
       }
-    });
+      out.push({ type: 'text', content: (textLeadNl ? '\n' : '') + textLines.join('\n') + (trailingNl ? '\n' : '') });
+      textLines = [];
+      textLeadNl = false;
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = line.match(RE_FENCE);
+      if (code) {
+        if (m && m[2].length >= code.fenceLen && m[3].trim() === '') {
+          out.push({ type: 'code', content: code.lines.join('\n') });
+          code = null;
+          textLeadNl = true;
+        } else {
+          code.lines.push(line);
+        }
+      } else if (m) {
+        flushText(true);
+        code = { fenceLen: m[2].length, lines: [] }; // info（语言标记）属语法，不进内容
+      } else {
+        textLines.push(line);
+      }
+    }
+    if (code) {
+      out.push({ type: 'code', content: code.lines.join('\n') });
+    } else {
+      flushText(false);
+    }
     return out;
   }
 

@@ -90,6 +90,25 @@ describe('splitFences', () => {
   it('无围栏：单个文本块', () => {
     expect(MdRender.splitFences('plain')).toEqual([{ type: 'text', content: 'plain' }]);
   });
+
+  it('4 层外套 3 层嵌套（展示带代码块的 markdown，12-21 用户实测「还是没有」事故）', () => {
+    const md = '````markdown\n## T\n\n```cpp\nint x;\n```\n````';
+    expect(MdRender.splitFences(md)).toEqual([{ type: 'code', content: '## T\n\n```cpp\nint x;\n```' }]);
+  });
+
+  it('5 层围栏（模型嵌套输出的实际写法）', () => {
+    expect(MdRender.splitFences('`````markdown\n```cpp\nx\n```\n`````')).toEqual([
+      { type: 'code', content: '```cpp\nx\n```' },
+    ]);
+  });
+
+  it('行内 ``` 不是围栏（CommonMark：围栏必须在行首）', () => {
+    expect(MdRender.splitFences('用 ```x``` 包起来')).toEqual([{ type: 'text', content: '用 ```x``` 包起来' }]);
+  });
+
+  it('闭围栏短于开围栏不闭合（嵌套内层 ``` 是内容）', () => {
+    expect(MdRender.splitFences('````\ninner\n```\n````')).toEqual([{ type: 'code', content: 'inner\n```' }]);
+  });
 });
 
 describe('splitBlocks', () => {
