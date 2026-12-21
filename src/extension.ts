@@ -252,7 +252,11 @@ export function activate(context: vscode.ExtensionContext) {
     companion,
     annotations,
     activity,
-    vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chatProvider),
+    // retainContextWhenHidden：面板隐藏（切侧栏/收起）时保留 webview。
+    // 默认销毁会把挂起等待的选项卡/审批卡永久丢掉——扩展端还在等一张再也点不到的卡（🔴 P1）
+    vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chatProvider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
     vscode.commands.registerCommand('vs-agent.setApiKey', async () => {
       const key = await promptForApiKey(context);
       if (key) {

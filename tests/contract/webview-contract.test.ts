@@ -65,3 +65,12 @@ describe('webview 契约：消息类型闭合', () => {
     expect(missing).toEqual([]);
   });
 });
+
+// 面板隐藏时 webview 必须常驻：默认销毁会把挂起等待的选项卡/审批卡永久丢掉，
+// 扩展端还在等一张再也点不到的卡（KNOWN_ISSUES 🔴 P1，12-21 定位）
+describe('webview 契约：面板隐藏不销毁', () => {
+  it('extension.ts 注册 webview 时带 retainContextWhenHidden', () => {
+    const extensionTs = fs.readFileSync(path.join(root, 'src', 'extension.ts'), 'utf8');
+    expect(extensionTs).toContain('retainContextWhenHidden: true');
+  });
+});
