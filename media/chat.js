@@ -246,6 +246,38 @@
   // 组合在助手开口说话 / 弹审批 / 一轮结束时封闭，下一轮工具另起一组
   let currentToolGroup = null; // {label, body, count, pending:[{name, pre, icon}]}
 
+  // 未应答的审批/选项卡。打断后旧卡必须失效——否则用户点了死卡，
+  // 界面乐观显示「→ 已选」，扩展端却早已丢弃该 id、静默无响应（2026-12-21 实测）
+  let pendingCards = []; // [{div, actions, custom?}]
+
+  function registerPendingCard(card) {
+    pendingCards.push(card);
+  }
+
+  function unregisterPendingCard(card) {
+    const i = pendingCards.indexOf(card);
+    if (i >= 0) {
+      pendingCards.splice(i, 1);
+    }
+  }
+
+  function expirePendingCards() {
+    pendingCards.forEach(function (card) {
+      if (card.actions) {
+        card.actions.remove();
+      }
+      if (card.custom) {
+        card.custom.remove();
+      }
+      const tag = document.createElement('div');
+      tag.className = 'choice-expired';
+      tag.textContent = '⊘ Expired — interrupted; see the latest card below';
+      card.div.appendChild(tag);
+      card.div.classList.add('expired');
+    });
+    pendingCards = [];
+  }
+
   function finishToolGroup() {
     currentToolGroup = null;
   }
@@ -380,7 +412,11 @@
     reject.className = 'btn-reject';
     reject.textContent = '✕ Reject';
 
+    const card = { div: div, actions: actions };
+    registerPendingCard(card);
+
     function respond(approved) {
+      unregisterPendingCard(card);
       vscode.postMessage({ type: 'approve', id: id, approved: approved });
       setStatus('');
       actions.remove();
@@ -415,7 +451,11 @@
     custom.className = 'choice-custom';
     custom.placeholder = 'Or type your answer and press Enter…';
 
+    const card = { div: div, actions: actions, custom: custom };
+    registerPendingCard(card);
+
     function respond(answer) {
+      unregisterPendingCard(card);
       vscode.postMessage({ type: 'choiceAnswer', id: id, answer: answer });
       setStatus('');
       actions.remove();
@@ -1087,6 +1127,7 @@
       case 'interrupted': {
         finishReasoning();
         finishToolGroup();
+        expirePendingCards(); // 扩展端已了结全部 pending 选择/审批，旧卡一并失效
         setStatus('');
         if (msg.steer) {
           // 转向：用户插话打断，新一轮马上开始。标记属于被打断的那一轮，
@@ -1243,6 +1284,7 @@
       }
       case 'cleared':
         finishToolGroup();
+        pendingCards = []; // 界面整体清空，死卡引用一并丢掉
         setStatus('');
         showEmptyHint();
         setBusy(false);

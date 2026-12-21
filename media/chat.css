@@ -863,6 +863,19 @@ body {
   font-size: 12px;
 }
 
+/* 被打断的死卡：按钮已移除，只留一行小灰字说明，整体压暗 */
+.msg.confirm.expired {
+  opacity: 0.55;
+  border-color: var(--vscode-descriptionForeground);
+}
+
+.choice-expired {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  font-style: italic;
+  margin-top: 6px;
+}
+
 /* ---- 建议 / 通知卡片 ---- */
 
 .msg.suggestion {
