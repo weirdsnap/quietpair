@@ -3,7 +3,7 @@
  * 方法学：等价类（exact/normalized/不出现/多处出现）+ 边界值（首行/末行/越界行号/空 quote）。
  */
 import { describe, it, expect } from 'vitest';
-import { findQuote, extractQuoteAroundLine, buildAnchor, countQuoteLines, normalizeLines, unambiguousAnchorLine } from '../../src/core/anchor';
+import { findQuote, extractQuoteAroundLine, buildAnchor, countQuoteLines, normalizeLines, unambiguousAnchorLine, exactSurvivors, currentLine } from '../../src/core/anchor';
 
 const CODE = [
   'function add(a, b) {', // 1
@@ -143,5 +143,45 @@ describe('unambiguousAnchorLine：标注迁移判定（P2-3）', () => {
 
   it('建议本来就没行号 → 不补（保守：不凭空制造波浪线）', () => {
     expect(unambiguousAnchorLine(undefined, [42])).toBeUndefined();
+  });
+});
+
+describe('exactSurvivors / currentLine：编辑后的锚现算（读出侧与 stale 共用）', () => {
+  const strong = buildAnchor('  return a + b;', 2, CODE)!; // 强锚，打出时在 line 2
+
+  it('exact 命中 → 返回全部命中行（证据逐字节还在）', () => {
+    expect(exactSurvivors(strong, CODE)).toEqual([2]);
+  });
+
+  it('仅 normalized 命中（只改了缩进）→ 不算存活（对空白修复失明是系统性的，见 D4 ②b）', () => {
+    const reindented = CODE.replace('  return a + b;', '        return a + b;');
+    expect(findQuote(reindented, strong.quote)?.tier).toBe('normalized'); // 前提：确实走 normalized 档
+    expect(exactSurvivors(strong, reindented)).toBeUndefined();
+  });
+
+  it('证据被删改 → undefined', () => {
+    expect(exactSurvivors(strong, CODE.replace('a + b', 'a * b'))).toBeUndefined();
+  });
+
+  it('弱锚没有存活裁决权（位置本身可能钉错，D2）', () => {
+    const weak = buildAnchor('转述的，不在原文里', 6, CODE)!;
+    expect(weak.strength).toBe('weak');
+    expect(exactSurvivors(weak, CODE)).toBeUndefined();
+  });
+
+  it('currentLine：唯一 exact 命中 → 当前行（内容移动后跟过去）', () => {
+    const moved = ['// 插一行', ...CODE.split('\n')].join('\n');
+    expect(currentLine(strong, moved)).toBe(3);
+  });
+
+  it('currentLine：多处命中 → 多义不指（undefined）', () => {
+    const dup = CODE + '\n\n' + CODE; // 同一片段出现两次
+    expect(exactSurvivors(strong, dup)).toEqual([2, 10]);
+    expect(currentLine(strong, dup)).toBeUndefined();
+  });
+
+  it('currentLine：锚死了 / 无锚 → undefined（调用方回退旧行号或明说漂移）', () => {
+    expect(currentLine(strong, 'nothing here')).toBeUndefined();
+    expect(currentLine(undefined, CODE)).toBeUndefined();
   });
 });

@@ -33,7 +33,8 @@ export interface CompanionCallbacks {
   isBusy(): boolean;
   onAnalysisStart(id: string, file: string, label: string): void;
   onAnalysisEnd(id: string, file: string, uri: vscode.Uri, suggestions: Suggestion[], rawText: string | null): void;
-  onInvalidate(uri: vscode.Uri): void;
+  /** 用户编辑了文件；content 是编辑后的全文（锚感知复检用——证据还在的建议不该变灰） */
+  onInvalidate(uri: vscode.Uri, content: string): void;
   onNotice(message: string): void;
   onDebug?(event: string, data: Record<string, unknown>): void;
   onUsage?(usage: TokenUsage): void;
@@ -104,9 +105,10 @@ export class Companion implements vscode.Disposable {
       vscode.workspace.onDidChangeTextDocument((e) => {
         if (e.document.uri.scheme === 'file' && e.contentChanges.length > 0) {
           const rel = vscode.workspace.asRelativePath(e.document.uri);
+          const text = e.document.getText();
           this.editTracker.recordEdit(rel);
-          this.importGraph.updateFile(rel, e.document.languageId, e.document.getText());
-          this.callbacks.onInvalidate(e.document.uri);
+          this.importGraph.updateFile(rel, e.document.languageId, text);
+          this.callbacks.onInvalidate(e.document.uri, text);
           this.retryCount = 0;
           const { delay, reason } = classifyDelay(e.contentChanges, this.quickTriggerMs(), this.debounceMs());
           this.callbacks.onDebug?.('trigger', {

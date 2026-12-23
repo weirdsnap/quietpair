@@ -137,3 +137,30 @@ export function unambiguousAnchorLine(currentLine: number | undefined, spanStart
   }
   return spanStarts[0] !== currentLine ? spanStarts[0] : undefined;
 }
+
+/**
+ * 锚的「原样存活」判定（编辑后复检的唯一权威）：返回 exact 档（逐字节）命中的全部起始行。
+ * 仅 normalized 命中不算存活——它对「只改空白」的编辑失明，而缩进类问题的修复恰是只改空白
+ * （与 confirmGate 的 untouched 同一标准，见 suggestion-identity.md D4 ②b）。
+ * 弱锚没有存活裁决权：它是行号 ±2 截取，位置本身可能钉错（D2 安全规则）。
+ */
+export function exactSurvivors(anchor: SuggestionAnchor, content: string): number[] | undefined {
+  if (anchor.strength !== 'strong') {
+    return undefined;
+  }
+  const m = findQuote(content, anchor.quote);
+  return m && m.tier === 'exact' ? m.lines : undefined;
+}
+
+/**
+ * 展示/引用用的当前行号（替代写死的 s.line）：强锚 exact 唯一命中 → 命中行；
+ * 其余（多义/文本已变/弱锚/无锚）→ undefined，调用方决定回退措辞。
+ * 读出侧现算，解决「卡片说 24 行、证据早挪到 30 行」的行号漂移（12-21「24行什么都没有啊」）。
+ */
+export function currentLine(anchor: SuggestionAnchor | undefined, content: string): number | undefined {
+  if (!anchor) {
+    return undefined;
+  }
+  const lines = exactSurvivors(anchor, content);
+  return lines && lines.length === 1 ? lines[0] : undefined;
+}

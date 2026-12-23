@@ -60,6 +60,11 @@
 
 ## 已修复存档
 
+### 2026-12-23　锚只接了 confirmFix 一个点：行号写死 + 击键全灰（用户「问题锚点也有问题」三洞汇总）
+- **原问题**：锚体系（D1-D5）建成后只服务于「✓ 改好了」判定，读出侧与新鲜度侧仍是行号崇拜——① 卡片/讨论/fix-for-me 里的「第 N 行」是分析时刻快照，用户插删行后指错地方（12-21 16:49「24行什么都没有啊」）；② 任何击键把全文件建议无差别标 stale，锚白建（日志里每次分析后几秒全灰，体感「AI 一直在反悔」）；③ normalized 命中（空白已变）也触发标注迁移——已随 confirmGate exact 收窄（2c973d0）先行闭合。
+- **修复**：`anchor.ts` 新增 `exactSurvivors`（存活判定唯一权威：强锚 + exact 逐字节，弱锚无裁决权）与 `currentLine`（展示用当前行，多义/锚死回退 undefined）；`revalidateItems` 替换无差别 `markItemsPending`——证据原样还在就保持鲜活并顺手跟行，锚死了才降级；`onInvalidate` 带上编辑后全文；showSuggestion/applySuggestion/discussSuggestion/confirmFixed 四处命令行号全部现算，fix-for-me 在锚死时明说「行号可能已失效，以原文为准」。
+- **门禁**：anchor.test.ts 新增 7 例（exact/normalized/多处/弱锚/无锚/移动跟随）；annotations.test.ts 重写为锚感知复检判定表 9 例（别处编辑不灰/挪行跟行/证据死才灰/仅 normalized 灰/多处不钉/弱锚保守/跳变口径/混合态）；426 全绿。读出侧行号与编辑时保鲜行为需 F5 人工验证。
+
 ### 2026-12-21　缩进类修复被证据锚失明：「改好了」被判「没修到点上」（12-21 17:10 用户「你确定？」）
 - **原问题**：建议「这两个大括号缩进错位了」带强锚；用户修复缩进（只改行首空白）后点「✓ 改好了」，闸门却确定性地判 untouched——「🎯 Your edit did not touch the evidence, the issue almost certainly still stands」。根因链：锚匹配有 exact/normalized 双档，normalized 档逐行 trim（设计初衷是容忍模型引用时重排缩进）；缩进类问题的修复恰恰只改空白——exact 落空、normalized 命中 → 锚「存活」→ 闸门放行确定性 untouched。**对只改空白的修复，normalized 档系统性失明**。
 - **修复**：闸门收窄——untouched 只认 exact 档逐字节命中；仅 normalized 命中（文本变了，哪怕只是空白）一律落 LLM 复审，且复审 prompt 补一句「空白已变，若问题本身是格式/缩进类，这可能就是修复」。confirmGate/companion 改动，confirmVerdict 路径不动。

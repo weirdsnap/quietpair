@@ -14,7 +14,7 @@ import { Logger } from './core/logger';
 import { UsageTracker } from './core/usage';
 import { getApiKey, promptForApiKey, getConfig, languageDirective, learningMode } from './core/config';
 import { chatCompletion } from './core/llm';
-import { unambiguousAnchorLine } from './core/anchor';
+import { currentLine, unambiguousAnchorLine } from './core/anchor';
 import { deepenPrompt, DeepenKind } from './agent/prompts';
 import { Telemetry } from './core/telemetry';
 import { memoryStore } from './memory/store';
@@ -26,6 +26,17 @@ function formatSummary(items: Suggestion[]): string {
         `${levelIcon(s.level)} L${s.level} ${LEVEL_LABEL[s.level]}${s.line ? ` · line ${s.line}` : ''} — ${s.title}\n${s.detail}`
     )
     .join('\n\n');
+}
+
+// 行号现算：s.line 是分析时刻的快照，用户插删行后就漂移（12-21「24行什么都没有啊」）。
+// 强锚 exact 唯一命中 → 证据当前所在行；否则回退旧行号，由调用方决定要不要标注「已漂移」
+async function resolveDisplayLine(uriStr: string, s: Suggestion): Promise<number | undefined> {
+  try {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(uriStr));
+    return currentLine(s.anchor, doc.getText()) ?? s.line;
+  } catch {
+    return s.line;
+  }
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -123,9 +134,10 @@ export function activate(context: vscode.ExtensionContext) {
         chatProvider.suggestionEnd(id, file, null);
       }
     },
-    onInvalidate: (uri) => {
+    onInvalidate: (uri, content) => {
+      // 锚感知复检：证据逐字节还在的建议保持鲜活，只在「锚死了」时才变灰。
       // 只记「非 pending → pending」的跳变：连续击键是一次变陈旧，不是 N 次（曾一天灌 1062 条噪音）
-      const newlyStale = annotations.markPending(uri);
+      const newlyStale = annotations.markPending(uri, content);
       telemetry.suggestionStale(vscode.workspace.asRelativePath(uri), newlyStale);
     },
     onNotice: (message) => chatProvider.notice(message),
@@ -286,17 +298,18 @@ export function activate(context: vscode.ExtensionContext) {
         await logger.openLogsFolder();
       }
     }),
-    vscode.commands.registerCommand('vs-agent.showSuggestion', (uriStr: string, index: number) => {
+    vscode.commands.registerCommand('vs-agent.showSuggestion', async (uriStr: string, index: number) => {
       const s = annotations.get(uriStr, index);
       if (!s) {
         return;
       }
       const file = vscode.workspace.asRelativePath(vscode.Uri.parse(uriStr));
-      sharedContext.markViewed(file, s.line, s.title); // 用户点开了这条 = 后续模糊提问大概率指它
+      const line = await resolveDisplayLine(uriStr, s); // 现算：内容移动过就显示证据当前行
+      sharedContext.markViewed(file, line, s.title); // 用户点开了这条 = 后续模糊提问大概率指它
       telemetry.suggestionViewed(s, file, 'codelens', snapOpts(s));
       chatProvider.showSuggestionCard(
         s,
-        `${levelIcon(s.level)} L${s.level} ${LEVEL_LABEL[s.level]} · ${file}${s.line ? `:${s.line}` : ''} — ${s.title}`,
+        `${levelIcon(s.level)} L${s.level} ${LEVEL_LABEL[s.level]} · ${file}${line ? `:${line}` : ''} — ${s.title}`,
         uriStr,
         index
       );
@@ -309,8 +322,17 @@ export function activate(context: vscode.ExtensionContext) {
       const file = vscode.workspace.asRelativePath(vscode.Uri.parse(uriStr));
       reviewRounds = 0; // 新的修复任务开始，重置复审来回计数
       telemetry.suggestionAdopted(s, file, 'fix-for-me', snapOpts(s));
+      // 行号现算：锚还在就给证据当前行；锚死了（文本已变）明说旧行号不可信，别让它指错地方
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(uriStr));
+      const resolved = currentLine(s.anchor, doc.getText());
+      const where =
+        resolved !== undefined
+          ? ` 第 ${resolved} 行附近`
+          : s.line !== undefined
+            ? `（打出时约在第 ${s.line} 行，此后内容有改动，这个行号可能已失效——以原文为准）`
+            : '';
       await chatProvider.askAgent(
-        `请把以下建议应用到 ${file}${s.line ? ` 第 ${s.line} 行附近` : ''}：\n\n【${s.title}】\n${s.detail}${s.fix ? `\n\n参考修复：\n${s.fix}` : ''}\n\n先用 read_file 确认现状，再用 write_file 修改。`
+        `请把以下建议应用到 ${file}${where}：\n\n【${s.title}】\n${s.detail}${s.fix ? `\n\n参考修复：\n${s.fix}` : ''}\n\n先用 read_file 确认现状，再用 write_file 修改。`
       );
     }),
     // 「✓ 改好了」：用户声称已手动修复 → 绕过冷却复审，确认消除或指出问题还在
@@ -321,7 +343,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       const uri = vscode.Uri.parse(uriStr);
       const relFile = vscode.workspace.asRelativePath(uri);
-      sharedContext.markViewed(relFile, s.line, s.title);
+      sharedContext.markViewed(relFile, await resolveDisplayLine(uriStr, s), s.title);
       logger.event('lifecycle', { summary: `confirm fix requested: ${s.title}` });
       const result = await companion.confirmFix(uri.fsPath, s);
 
@@ -390,16 +412,17 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
     // 「💬 讨论」：一键把建议带进聊天引用 chip，用户输入问题即可
-    vscode.commands.registerCommand('vs-agent.discussSuggestion', (uriStr: string, index: number) => {
+    vscode.commands.registerCommand('vs-agent.discussSuggestion', async (uriStr: string, index: number) => {
       const s = annotations.get(uriStr, index);
       if (!s) {
         return;
       }
       const file = vscode.workspace.asRelativePath(vscode.Uri.parse(uriStr));
-      sharedContext.markViewed(file, s.line, s.title);
+      const line = await resolveDisplayLine(uriStr, s); // 现算：引用 chip 里的行号要指证据当前位置
+      sharedContext.markViewed(file, line, s.title);
       telemetry.suggestionDiscussed(s, file, snapOpts(s));
       chatProvider.discussSuggestion(
-        `${levelIcon(s.level)} L${s.level} ${LEVEL_LABEL[s.level]} · ${file}${s.line ? `:${s.line}` : ''} — ${s.title}`,
+        `${levelIcon(s.level)} L${s.level} ${LEVEL_LABEL[s.level]} · ${file}${line ? `:${line}` : ''} — ${s.title}`,
         `${s.detail}${s.fix ? `\n\nSuggested fix:\n${s.fix}` : ''}`
       );
     })

@@ -7,7 +7,7 @@
  * 等新分析刷新或用户点 ✓ 确认——标注是有新鲜度状态的观察，不是一次性通知。
  */
 import * as vscode from 'vscode';
-import type { SuggestionAnchor } from '../core/anchor';
+import { exactSurvivors, unambiguousAnchorLine, type SuggestionAnchor } from '../core/anchor';
 
 export type SuggestionLevel = 1 | 2 | 3;
 
@@ -35,19 +35,43 @@ export function levelIcon(level: SuggestionLevel): string {
 }
 
 /**
- * 编辑降级判定（纯函数）：把非待确认条目标为待确认，返回新降级条数。
- * 0 = 早已全部 pending——调用方据此不重复埋点：用户连续击键只是一次「变陈旧」，
+ * 编辑降级的锚感知复检（纯函数）：用户击键后逐条核对，而不是无差别全部变灰。
+ * - 强锚 + exact 命中（逐字节还在）→ 保持鲜活；唯一命中且行号变了 → 顺手跟到证据当前行。
+ *   口径与 confirmGate 的 untouched 同源：「证据原样还在」只认逐字节；
+ *   你在别处敲代码不该让这条建议闪灰（12-21 实测：每次分析后几秒全 stale，体感「AI 一直在反悔」）
+ * - exact 落空（含仅 normalized 命中——文本变了，哪怕只是空白）/ 弱锚 / 无锚 / 没给内容 → 降级 pending
+ * 只记「非 pending → pending」的跳变：用户连续击键只是一次「变陈旧」，
  * 之前每次击键都落一条 stale 事件，12-18 一天灌了 1062 条把漏斗淹没。
  */
-export function markItemsPending(items: { pending?: boolean }[]): number {
-  let n = 0;
+export interface RevalidateOutcome {
+  newlyStale: number;
+  /** 存活但挪了行的条数（埋点观察锚迁移频率用） */
+  relocated: number;
+}
+
+export function revalidateItems(
+  items: { pending?: boolean; line?: number; anchor?: SuggestionAnchor }[],
+  content?: string
+): RevalidateOutcome {
+  let newlyStale = 0;
+  let relocated = 0;
   for (const s of items) {
-    if (!s.pending) {
-      s.pending = true;
-      n++;
+    if (s.pending) {
+      continue; // 降级不可逆：复活只来自新分析或「✓ 改好了」复审，不由锚自动完成
     }
+    const survivors = content !== undefined && s.anchor ? exactSurvivors(s.anchor, content) : undefined;
+    if (survivors && survivors.length > 0) {
+      const newLine = unambiguousAnchorLine(s.line, survivors);
+      if (newLine !== undefined) {
+        s.line = newLine;
+        relocated++;
+      }
+      continue;
+    }
+    s.pending = true;
+    newlyStale++;
   }
-  return n;
+  return { newlyStale, relocated };
 }
 
 export class AnnotationManager implements vscode.Disposable {
@@ -120,20 +144,20 @@ export class AnnotationManager implements vscode.Disposable {
     }
   }
 
-  // 用户编辑了文件：标注不消失，降级为待确认（变暗 + 退出问题面板），
-  // 等下一次分析刷新，或用户点「✓ 改好了」触发复审。
-  // 返回新降级的条数（0 = 早已全 pending）：埋点只记「跳变」，连续编辑不重复计
-  markPending(uri: vscode.Uri): number {
+  // 用户编辑了文件：锚感知复检——证据逐字节还在的建议保持鲜活（顺手跟行），
+  // 证据变了的才降级为待确认（变暗 + 退出问题面板），等下一次分析刷新或「✓ 改好了」复审。
+  // 返回新降级的条数（0 = 无跳变）：埋点只记「跳变」，连续编辑不重复计
+  markPending(uri: vscode.Uri, content?: string): number {
     const items = this.suggestions.get(uri.toString());
     if (!items || items.length === 0) {
       return 0;
     }
-    const n = markItemsPending(items);
-    if (n > 0) {
+    const { newlyStale, relocated } = revalidateItems(items, content);
+    if (newlyStale > 0 || relocated > 0) {
       this.refresh(uri);
       this.changeEmitter.fire();
     }
-    return n;
+    return newlyStale;
   }
 
   get(uriStr: string, index: number): Suggestion | undefined {
